@@ -1,23 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
-import MaterialsView from './components/Materialsview';
+import MaterialsView from './components/MaterialsView';
 import DiagnosticQuizView from './components/DiagnosticQuiz';
 import StudyCalendarView from './components/StudyCalendar';
+import Login from './components/Login';
 import Register from './components/Register';
-
+import ForgotPassword from './components/ForgotPassword';
+import { getMaterials } from './services/api';
+import './App.css';
 
 export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authView, setAuthView] = useState('login'); 
+
   const [currentView, setCurrentView] = useState('dashboard');
   const [darkMode, setDarkMode] = useState(false);
 
-  const [exams, setExams] = useState([
-    { id: 1, code: 'CS301', name: 'Data Structures', date: '2026-05-24', confidence: 42, status: 'In progress', material: 'PDF • 24 pages' },
-    { id: 2, code: 'MA202', name: 'Linear Algebra', date: '2026-05-28', confidence: 68, status: 'In progress', material: 'Lecture notes' },
-    { id: 3, code: 'PH104', name: 'Modern Physics', date: '2026-06-02', confidence: 76, status: 'Mastered', material: 'PDF • 24 pages' },
-    { id: 4, code: 'CS301', name: 'Dynamic Programming', date: '2026-05-25', confidence: 30, status: 'Review', material: 'Lecture notes' }
-  ]);
+  const [exams, setExams] = useState([]);
 
   const [studyTasks, setStudyTasks] = useState([
     { id: 1, date: '2026-05-18', time: '9:00 • 60 MIN', title: 'Graph traversal', course: 'CS301', priority: 'high' },
@@ -28,8 +30,28 @@ export default function App() {
     { id: 6, date: '2026-05-21', time: '11:00 • 60 MIN', title: 'Weak topics review', course: 'CS301', priority: 'high' },
   ]);
 
+  // Mo-fetch sa materials gikan sa database inig-load sa app
+  useEffect(() => {
+    getMaterials()
+      .then((data) => {
+        if (data && data.length > 0) {
+          const formatted = data.map((item) => ({
+            id: item.materialId,
+            code: item.courseCode || 'FILE',
+            name: item.fileName,
+            date: item.uploadedAt ? item.uploadedAt.substring(0, 10) : '2026-06-01',
+            confidence: 50,
+            status: 'In progress',
+            material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'}`,
+          }));
+          setExams(formatted);
+        }
+      })
+      .catch((error) => console.error('Error fetching materials in App:', error));
+  }, []);
+
   const handleAddMaterial = (newMaterial) => {
-    setExams((prev) => [...prev, newMaterial]);
+    setExams((prev) => [newMaterial, ...prev]);
   };
 
   const handleUpdateConfidence = (id, newConfidence) => {
@@ -46,16 +68,63 @@ export default function App() {
     setStudyTasks((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const handleLoginSuccess = (userData) => {
+    setCurrentUser(userData);
+    setIsAuthenticated(true);
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setIsAuthenticated(false);
+  };
+
+  if (!isAuthenticated) {
+    return (
+      <div className={darkMode ? 'dark' : ''}>
+        {authView === 'login' && (
+          <Login 
+            isDarkMode={darkMode}
+            onToggleTheme={() => setDarkMode(!darkMode)}
+            onLoginSuccess={handleLoginSuccess} 
+            onSwitchToRegister={() => setAuthView('register')} 
+            onSwitchToForgot={() => setAuthView('forgot')}
+          />
+        )}
+        {authView === 'register' && (
+          <Register 
+            isDarkMode={darkMode}
+            onToggleTheme={() => setDarkMode(!darkMode)}
+            onRegisterSuccess={() => setAuthView('login')} 
+            onSwitchToLogin={() => setAuthView('login')} 
+          />
+        )}
+        {authView === 'forgot' && (
+          <ForgotPassword 
+            isDarkMode={darkMode}
+            onToggleTheme={() => setDarkMode(!darkMode)}
+            onSwitchToLogin={() => setAuthView('login')} 
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={`app-container ${darkMode ? 'dark' : ''}`}>
       <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
       <div className="main-wrapper">
-        <Header darkMode={darkMode} setDarkMode={setDarkMode} />
+        <Header 
+          darkMode={darkMode} 
+          setDarkMode={setDarkMode} 
+          onLogout={handleLogout}
+          currentUser={currentUser}
+        />
         <main className="content-body">
           {currentView === 'dashboard' && (
             <Dashboard 
               exams={exams} 
               setCurrentView={setCurrentView} 
+              currentUser={currentUser} 
             />
           )}
           {currentView === 'materials' && (
@@ -82,5 +151,5 @@ export default function App() {
         </main>
       </div>
     </div>
-  );
+  ); 
 }

@@ -1,24 +1,48 @@
 import React, { useState } from 'react';
+import { registerUser } from '../services/api';
 import './Register.css';
 
-export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
+export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess, onSwitchToLogin }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!agreed) {
       alert('Please agree to the terms and privacy policy.');
       return;
     }
-    onRegisterSuccess();
+
+    setError('');
+    setLoading(true);
+
+    try {
+      const userData = await registerUser({
+        fullName,
+        username: email,
+        email,
+        password,
+        role: "STUDENT"
+      });
+
+      console.log("Register Success:", userData);
+      if (onRegisterSuccess) {
+        onRegisterSuccess(userData);
+      }
+    } catch (err) {
+      setError('Registration failed. The email might already be in use.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="auth-container">
-      {/* LEFT SIDE: Brand Showcase / Promotional Panel */}
+    <div className={`auth-container ${isDarkMode ? 'dark-theme' : ''}`}>
       <div className="auth-left-panel">
         <div className="auth-brand-header">
           <div className="auth-logo-box">E</div>
@@ -61,8 +85,32 @@ export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
         </div>
       </div>
 
-      {/* RIGHT SIDE: Register Form Panel */}
       <div className="auth-right-panel">
+        <button 
+          className="auth-theme-toggle" 
+          onClick={onToggleTheme} 
+          type="button" 
+          title="Toggle Theme"
+        >
+          {isDarkMode ? (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2"></path>
+              <path d="M12 20v2"></path>
+              <path d="m4.93 4.93 1.41 1.41"></path>
+              <path d="m17.66 17.66 1.41 1.41"></path>
+              <path d="M2 12h2"></path>
+              <path d="M20 12h2"></path>
+              <path d="m6.34 17.66-1.41 1.41"></path>
+              <path d="m19.07 4.93-1.41 1.41"></path>
+            </svg>
+          ) : (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+          )}
+        </button>
+
         <div className="auth-form-wrapper">
           <div className="auth-form-header">
             <span className="auth-welcome-back">START YOUR JOURNEY</span>
@@ -70,20 +118,20 @@ export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
             <p>Set up your personal exam command center in minutes.</p>
           </div>
 
-          {/* Switch Tabs */}
           <div className="auth-tabs">
             <button className="auth-tab-btn" type="button" onClick={onSwitchToLogin}>Sign in</button>
             <button className="auth-tab-btn active" type="button">Create account</button>
           </div>
 
-          {/* Google Sign-in Button */}
-          <button className="auth-google-btn" type="button" onClick={onRegisterSuccess}>
+          <button className="auth-google-btn" type="button">
             <span className="google-icon">G</span> Continue with Google
           </button>
 
           <div className="auth-divider">
             <span>OR CONTINUE WITH EMAIL</span>
           </div>
+
+          {error && <div style={{ color: '#ef4444', fontSize: '14px', marginBottom: '12px', textAlign: 'center' }}>{error}</div>}
 
           <form onSubmit={handleSubmit} className="auth-form">
             <div className="auth-input-group">
@@ -98,10 +146,9 @@ export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
             </div>
 
             <div className="auth-input-group">
-              <label>University email</label>
+              <label>Email</label>
               <input 
                 type="email" 
-                placeholder="alex@university.edu" 
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required 
@@ -110,13 +157,35 @@ export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
 
             <div className="auth-input-group">
               <label>Password</label>
-              <input 
-                type="password" 
-                placeholder="At least 8 characters" 
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required 
-              />
+              <div className="password-input-wrapper">
+                <input 
+                  type={showPassword ? "text" : "password"} 
+                  placeholder="At least 8 characters" 
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required 
+                />
+                <button 
+                  type="button" 
+                  className="eye-btn" 
+                  title="Toggle password visibility"
+                  onClick={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                      <line x1="2" y1="2" x2="22" y2="22"></line>
+                    </svg>
+                  ) : (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                  )}
+                </button>
+              </div>
               <span className="auth-input-hint">Use 8+ characters with a number and a symbol.</span>
             </div>
 
@@ -131,8 +200,8 @@ export default function Register({ onRegisterSuccess, onSwitchToLogin }) {
               </label>
             </div>
 
-            <button type="submit" className="auth-submit-btn">
-              Create my account <span>→</span>
+            <button type="submit" className="auth-submit-btn" disabled={loading}>
+              {loading ? 'Creating account...' : 'Create my account'} <span>→</span>
             </button>
           </form>
 
