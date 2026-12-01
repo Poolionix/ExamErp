@@ -11,7 +11,10 @@ const THEME_CHANGED_EVENT = 'examerp:theme-changed';
 
 export function getSavedThemeMode() {
   try {
-    const saved = localStorage.getItem(DARK_MODE_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(DARK_MODE_STORAGE_KEY);
+    }
+    const saved = sessionStorage.getItem(DARK_MODE_STORAGE_KEY);
     if (saved === 'true') return true;
     if (saved === 'false') return false;
     return false;
@@ -23,7 +26,10 @@ export function getSavedThemeMode() {
 export function saveThemeMode(isDark) {
   const normalized = Boolean(isDark);
   try {
-    localStorage.setItem(DARK_MODE_STORAGE_KEY, String(normalized));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(DARK_MODE_STORAGE_KEY);
+    }
+    sessionStorage.setItem(DARK_MODE_STORAGE_KEY, String(normalized));
     if (typeof document !== 'undefined') {
       document.body.classList.toggle('dark-mode', normalized);
       document.documentElement.setAttribute('data-theme', normalized ? 'dark' : 'light');
