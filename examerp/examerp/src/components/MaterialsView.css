@@ -66,7 +66,6 @@
   box-sizing: border-box;
 }
 
-
 .materials-header {
   display: flex;
   justify-content: space-between;
@@ -125,7 +124,6 @@
   box-sizing: border-box;
 }
 
-
 .materials-filter-row {
   display: flex;
   justify-content: space-between;
@@ -142,7 +140,7 @@
 .filter-pill {
   background-color: #f8fafc;
   color: #64748b;
-  border: none;
+  border: 1px solid #e2e8f0;
   padding: 0.45rem 1.15rem;
   border-radius: 8px;
   font-size: 0.85rem;
@@ -154,11 +152,12 @@
 .filter-pill.active {
   background-color: #eef2ff;
   color: #4f46e5;
+  border-color: #c7d2fe;
 }
 
 .topics-count-text {
   font-size: 0.85rem;
-  color: #94a3b8;
+  color: #64748b;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -176,7 +175,7 @@
   border-bottom: 1px solid #f1f5f9;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #94a3b8;
+  color: #64748b;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -193,7 +192,6 @@
   border-bottom: none;
 }
 
-
 .col-topic {
   display: flex;
   align-items: center;
@@ -205,6 +203,7 @@
   font-weight: 700;
   color: #4f46e5;
   background-color: #eef2ff;
+  border: 1px solid #c7d2fe;
   padding: 4px 10px;
   border-radius: 6px;
 }
@@ -217,10 +216,9 @@
 
 .material-text {
   font-size: 0.9rem;
-  color: #64748b;
+  color: #475569;
   font-weight: 500;
 }
-
 
 .col-confidence {
   display: flex;
@@ -262,7 +260,6 @@
   min-width: 35px;
 }
 
-
 .col-status {
   display: flex;
   justify-content: flex-start;
@@ -281,15 +278,208 @@
 
 .status-in-progress {
   background-color: #f1f5f9;
-  color: #475569;
+  color: #334155;
+  border: 1px solid #cbd5e1;
 }
 
 .status-mastered {
   background-color: #dcfce7;
   color: #15803d;
+  border: 1px solid #86efac;
 }
 
 .status-review {
   background-color: #fef3c7;
   color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.app-container.dark .top-info-bar,
+body.dark-mode .top-info-bar,
+[data-theme="dark"] .top-info-bar {
+  border-bottom-color: #1e293b;
+}
+
+.app-container.dark .semester-text,
+.app-container.dark .user-role,
+.app-container.dark .materials-subtitle,
+.app-container.dark .topics-count-text,
+.app-container.dark .materials-table-head,
+body.dark-mode .semester-text,
+body.dark-mode .user-role,
+body.dark-mode .materials-subtitle,
+body.dark-mode .topics-count-text,
+body.dark-mode .materials-table-head,
+[data-theme="dark"] .semester-text,
+[data-theme="dark"] .user-role,
+[data-theme="dark"] .materials-subtitle,
+[data-theme="dark"] .topics-count-text,
+[data-theme="dark"] .materials-table-head {
+  color: #cbd5e1;
+}
+
+.app-container.dark .user-name,
+.app-container.dark .materials-title,
+.app-container.dark .topic-name,
+.app-container.dark .confidence-percentage,
+body.dark-mode .user-name,
+body.dark-mode .materials-title,
+body.dark-mode .topic-name,
+body.dark-mode .confidence-percentage,
+[data-theme="dark"] .user-name,
+[data-theme="dark"] .materials-title,
+[data-theme="dark"] .topic-name,
+[data-theme="dark"] .confidence-percentage {
+  color: #f8fafc;
+}
+
+.app-container.dark .material-text,
+body.dark-mode .material-text,
+[data-theme="dark"] .material-text {
+  color: #cbd5e1;
+}
+
+.app-container.dark .materials-card,
+body.dark-mode .materials-card,
+[data-theme="dark"] .materials-card {
+  background-color: #0f172a;
+  border-color: #1e293b;
+}
+
+.app-container.dark .materials-table-head,
+.app-container.dark .materials-table-row,
+body.dark-mode .materials-table-head,
+body.dark-mode .materials-table-row,
+[data-theme="dark"] .materials-table-head,
+[data-theme="dark"] .materials-table-row {
+  border-color: #1e293b;
+}
+
+.app-container.dark .filter-pill,
+body.dark-mode .filter-pill,
+[data-theme="dark"] .filter-pill {
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+.app-container.dark .filter-pill.active,
+body.dark-mode .filter-pill.active,
+[data-theme="dark"] .filter-pill.active {
+  background-color: rgba(99, 102, 241, 0.24);
+  color: #e0e7ff;
+  border-color: rgba(129, 140, 248, 0.5);
+}
+
+.app-container.dark .course-code-tag,
+body.dark-mode .course-code-tag,
+[data-theme="dark"] .course-code-tag {
+  background-color: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.app-container.dark .confidence-bar-wrapper,
+body.dark-mode .confidence-bar-wrapper,
+[data-theme="dark"] .confidence-bar-wrapper {
+  background-color: #334155;
+}
+
+.app-container.dark .status-badge,
+.app-container.dark .status-in-progress,
+body.dark-mode .status-badge,
+body.dark-mode .status-in-progress,
+[data-theme="dark"] .status-badge,
+[data-theme="dark"] .status-in-progress {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+.app-container.dark .status-mastered,
+body.dark-mode .status-mastered,
+[data-theme="dark"] .status-mastered {
+  background-color: rgba(21, 128, 61, 0.28);
+  color: #bbf7d0;
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+.app-container.dark .status-review,
+body.dark-mode .status-review,
+[data-theme="dark"] .status-review {
+  background-color: rgba(180, 83, 9, 0.28);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+@media (max-width: 768px) {
+  .top-info-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding-bottom: 1rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .materials-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    margin-bottom: 1.25rem;
+  }
+
+  .materials-title {
+    font-size: 1.5rem;
+  }
+
+  .add-material-btn {
+    width: 100%;
+    text-align: center;
+  }
+
+  .materials-card {
+    padding: 1.25rem 1rem;
+    border-radius: 12px;
+  }
+
+  .materials-filter-row {
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 1.25rem;
+  }
+
+  .materials-table-head {
+    display: none;
+  }
+
+  .materials-table-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 1rem 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .app-container.dark .materials-table-row,
+  body.dark-mode .materials-table-row,
+  [data-theme="dark"] .materials-table-row {
+    border-bottom-color: #1e293b;
+  }
+
+  .col-topic {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .col-confidence {
+    padding-right: 0;
+    gap: 12px;
+  }
+
+  .col-status {
+    justify-content: flex-start;
+  }
+
+  .status-badge {
+    max-width: fit-content;
+  }
 }
