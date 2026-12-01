@@ -1,122 +1,833 @@
-import React, { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getMaterials, getTopics } from '../services/api';
+import { getItemConfidence } from '../utils/confidenceStore';
+import {
+  filterItemsByCurrentUser,
+  getUserStorageKey,
+  readUserJson,
+  writeUserJson,
+} from '../utils/userStorage';
 
-export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
-  const [currentWeekIndex, setCurrentWeekIndex] = useState(0);
+const STORAGE_KEY = 'examerp_study_blocks_v1';
+const DAY_LABELS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-  const weeksData = [
-    {
-      range: 'November 9 – 15, 2026',
-      days: [
-        {
-          name: 'MON 9',
-          active: false,
-          events: [
-            { id: 1, time: '9:00 • 60 MIN', title: 'Graph traversal', code: 'CS301', type: 'high-priority-card' },
-            { id: 2, time: '14:00 • 45 MIN', title: 'Vector spaces', code: 'MA202', type: 'study-block-card' }
-          ]
-        },
-        {
-          name: 'TUE 10',
-          active: true,
-          events: [
-            { id: 3, time: '10:00 • 60 MIN', title: 'Dynamic programming', code: 'CS301', type: 'high-priority-card' },
-            { id: 4, time: '16:00 • 45 MIN', title: 'Quantum states', code: 'PH104', type: 'study-block-card' }
-          ]
-        },
-        {
-          name: 'WED 11',
-          active: false,
-          events: [
-            { id: 5, time: '9:30 • 60 MIN', title: 'Practice quiz', code: 'CS301', type: 'study-block-card' },
-            { id: 6, time: '13:00 • 45 MIN', title: 'Eigenvalues', code: 'MA202', type: 'study-block-card' }
-          ]
-        },
-        {
-          name: 'THU 12',
-          active: false,
-          events: [
-            { id: 7, time: '11:00 • 60 MIN', title: 'Weak topics review', code: 'CS301', type: 'high-priority-card' }
-          ]
-        },
-        {
-          name: 'FRI 13',
-          active: false,
-          events: [
-            { id: 8, time: '9:00 • 60 MIN', title: 'CS301 Exam', code: 'EXAM', type: 'exam-card' }
-          ]
-        },
-        {
-          name: 'SAT 14',
-          active: false,
-          events: []
-        },
-        {
-          name: 'SUN 15',
-          active: false,
-          events: []
-        }
-      ]
-    },
-    {
-      range: 'November 16 – 22, 2026',
-      days: [
-        {
-          name: 'MON 16',
-          active: true,
-          events: [
-            { id: 9, time: '10:00 • 60 MIN', title: 'System Architecture', code: 'IT311', type: 'high-priority-card' }
-          ]
-        },
-        {
-          name: 'TUE 17',
-          active: false,
-          events: [
-            { id: 10, time: '14:00 • 60 MIN', title: 'Database Optimization', code: 'CS302', type: 'study-block-card' }
-          ]
-        },
-        {
-          name: 'WED 18',
-          active: false,
-          events: []
-        },
-        {
-          name: 'THU 19',
-          active: false,
-          events: [
-            { id: 11, time: '9:00 • 120 MIN', title: 'Mock Defense', code: 'THESIS', type: 'high-priority-card' }
-          ]
-        },
-        {
-          name: 'FRI 20',
-          active: false,
-          events: []
-        },
-        {
-          name: 'SAT 21',
-          active: false,
-          events: []
-        },
-        {
-          name: 'SUN 22',
-          active: false,
-          events: []
-        }
-      ]
+function getStartOfWeek(dateInput) {
+  const d = new Date(dateInput);
+  d.setHours(0, 0, 0, 0);
+  const day = d.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diffToMonday);
+  return d;
+}
+
+function toIsoDate(dateInput) {
+  const d = new Date(dateInput);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatWeekRange(mondayDate) {
+  const start = new Date(mondayDate);
+  const end = new Date(mondayDate);
+  end.setDate(start.getDate() + 6);
+
+  const startMonth = start.toLocaleString('en-US', { month: 'short' });
+  const endMonth = end.toLocaleString('en-US', { month: 'short' });
+  const startDay = start.getDate();
+  const endDay = end.getDate();
+  const year = end.getFullYear();
+
+  if (startMonth === endMonth) {
+    return `${startMonth} ${startDay} – ${endDay}, ${year}`;
+  }
+  return `${startMonth} ${startDay} – ${endMonth} ${endDay}, ${year}`;
+}
+
+function parseTimeToMinutes(timeStr) {
+  if (!timeStr || typeof timeStr !== 'string') return 9 * 60;
+  const parts = timeStr.split(':');
+  const hh = Number(parts[0]);
+  const mm = Number(parts[1]);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return 9 * 60;
+  return hh * 60 + mm;
+}
+
+function minutesToTimeStr(totalMinutes) {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(normalized / 60)).padStart(2, '0');
+  const mm = String(normalized % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function computeEndTimeFromStartAndDuration(startTime, durationMinutes) {
+  const startMins = parseTimeToMinutes(startTime);
+  const safeDuration = Math.max(5, Number(durationMinutes) || 60);
+  return minutesToTimeStr(startMins + safeDuration);
+}
+
+function computeDurationFromStartAndEnd(startTime, endTime) {
+  const startMins = parseTimeToMinutes(startTime);
+  let endMins = parseTimeToMinutes(endTime);
+  if (endMins <= startMins) {
+    endMins += 1440;
+  }
+  return Math.max(5, endMins - startMins);
+}
+
+function toPdfSafeText(str = '') {
+  return String(str)
+    .replace(/–/g, '-')
+    .replace(/•/g, '|')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+function buildCalendarPdfBlob(weekLabel, totalHours, days) {
+  const pageW = 792;
+  const pageH = 612;
+  const marginX = 32;
+  const gridTopY = 515;
+  const gridBottomY = 42;
+  const gridH = gridTopY - gridBottomY;
+  const headerH = 24;
+  const usableW = pageW - marginX * 2;
+  const colW = usableW / 7;
+
+  const ops = [];
+
+  ops.push('BT');
+  ops.push('/F2 9 Tf');
+  ops.push('0.31 0.27 0.90 rg');
+  ops.push(`${marginX} 568 Td`);
+  ops.push('(EXAMERP - SMART STUDY PLAN) Tj');
+  ops.push('ET');
+
+  ops.push('BT');
+  ops.push('/F2 18 Tf');
+  ops.push('0.06 0.09 0.16 rg');
+  ops.push(`${marginX} 548 Td`);
+  ops.push('(Your priority calendar) Tj');
+  ops.push('ET');
+
+  ops.push('BT');
+  ops.push('/F1 10 Tf');
+  ops.push('0.39 0.45 0.55 rg');
+  ops.push(`${marginX} 531 Td`);
+  ops.push(
+    `(${toPdfSafeText(`${totalHours} focused hours planned around your confidence and exam dates.`)}) Tj`
+  );
+  ops.push('ET');
+
+  ops.push('BT');
+  ops.push('/F2 11 Tf');
+  ops.push('0.12 0.16 0.23 rg');
+  ops.push(`520 548 Td`);
+  ops.push(`(${toPdfSafeText(weekLabel)}) Tj`);
+  ops.push('ET');
+
+  ops.push('0.80 0.83 0.88 RG');
+  ops.push('1 w');
+  ops.push(`${marginX} ${gridBottomY} ${usableW} ${gridH} re S`);
+
+  days.forEach((day, idx) => {
+    const colX = marginX + idx * colW;
+    const headY = gridTopY - headerH;
+
+    ops.push('0.95 0.96 0.98 rg');
+    ops.push(`${colX} ${headY} ${colW} ${headerH} re f`);
+
+    ops.push('0.80 0.83 0.88 RG');
+    ops.push(`${colX} ${headY} ${colW} ${headerH} re S`);
+    ops.push(`${colX} ${gridBottomY} ${colW} ${gridH} re S`);
+
+    const dayText = toPdfSafeText(day.name);
+    ops.push('BT');
+    ops.push('/F2 8.5 Tf');
+    if (day.active) {
+      ops.push('0.31 0.27 0.90 rg');
+    } else {
+      ops.push('0.30 0.36 0.46 rg');
     }
+    ops.push(`${colX + 8} ${headY + 8} Td`);
+    ops.push(`(${dayText}) Tj`);
+    ops.push('ET');
+
+    let cursorY = headY - 12;
+    if (!day.events || day.events.length === 0) {
+      ops.push('BT');
+      ops.push('/F1 8 Tf');
+      ops.push('0.65 0.70 0.77 rg');
+      ops.push(`${colX + 8} ${headY - 28} Td`);
+      ops.push('(No tasks) Tj');
+      ops.push('ET');
+    } else {
+      day.events.forEach((ev) => {
+        const cardH = 44;
+        if (cursorY - cardH < gridBottomY + 4) return;
+        const cardY = cursorY - cardH;
+
+        ops.push('0.96 0.97 1.00 rg');
+        ops.push(`${colX + 4} ${cardY} ${colW - 8} ${cardH} re f`);
+
+        ops.push('0.31 0.27 0.90 RG');
+        ops.push(`${colX + 4} ${cardY} ${colW - 8} ${cardH} re S`);
+
+        ops.push('BT');
+        ops.push('/F1 6.8 Tf');
+        ops.push('0.39 0.45 0.55 rg');
+        ops.push(`${colX + 8} ${cardY + 33} Td`);
+        ops.push(`(${toPdfSafeText(ev.timeLabel)}) Tj`);
+        ops.push('ET');
+
+        const titleTrimmed = String(ev.title || '').slice(0, 18);
+        ops.push('BT');
+        ops.push('/F2 8.2 Tf');
+        ops.push('0.06 0.09 0.16 rg');
+        ops.push(`${colX + 8} ${cardY + 21} Td`);
+        ops.push(`(${toPdfSafeText(titleTrimmed)}) Tj`);
+        ops.push('ET');
+
+        const metaTrimmed = `${ev.code || 'STUDY'} | ${ev.activityLabel || 'REVIEW'}`.slice(0, 22);
+        ops.push('BT');
+        ops.push('/F1 7 Tf');
+        ops.push('0.31 0.27 0.90 rg');
+        ops.push(`${colX + 8} ${cardY + 8} Td`);
+        ops.push(`(${toPdfSafeText(metaTrimmed)}) Tj`);
+        ops.push('ET');
+
+        cursorY = cardY - 6;
+      });
+    }
+  });
+
+  const streamContent = ops.join('\n');
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+    `6 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
   ];
 
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+
+  objects.forEach((obj) => {
+    offsets.push(pdf.length);
+    pdf += obj;
+  });
+
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i <= objects.length; i += 1) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
+function downloadPdfFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function readSavedBlocks() {
+  const saved = readUserJson(STORAGE_KEY, []);
+  return Array.isArray(saved) ? saved : [];
+}
+
+function resolveCardStyle(priorityType, activityType) {
+  if (activityType === 'exam') {
+    return 'exam-card';
+  }
+  if (priorityType === 'high-priority-card') {
+    return 'high-priority-card';
+  }
+  return 'study-block-card';
+}
+
+export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
+  const [now, setNow] = useState(() => new Date());
+  const [weekStartDate, setWeekStartDate] = useState(() => getStartOfWeek(new Date()));
+  const [topics, setTopics] = useState([]);
+  const [materials, setMaterials] = useState([]);
+  const [customBlocks, setCustomBlocks] = useState(() => readSavedBlocks());
+
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingBlockId, setEditingBlockId] = useState(null);
+  const [selectedSources, setSelectedSources] = useState([]);
+  const [autoSyncTitle, setAutoSyncTitle] = useState(true);
+  const [blockTitle, setBlockTitle] = useState('');
+  const [blockCode, setBlockCode] = useState('STUDY');
+  const [blockDate, setBlockDate] = useState(() => toIsoDate(new Date()));
+  const [blockTime, setBlockTime] = useState('09:00');
+  const [blockEndTime, setBlockEndTime] = useState('10:00');
+  const [blockDuration, setBlockDuration] = useState(60);
+  const [blockActivity, setBlockActivity] = useState('review');
+  const [blockType, setBlockType] = useState('study-block-card');
+  const [planNotice, setPlanNotice] = useState('');
+
+  const syncRemoteData = useCallback(async () => {
+    try {
+      const [topicsRes, materialsRes] = await Promise.all([
+        getTopics().catch(() => []),
+        getMaterials().catch(() => []),
+      ]);
+      setTopics(filterItemsByCurrentUser(topicsRes));
+      setMaterials(filterItemsByCurrentUser(materialsRes));
+    } catch {
+      setTopics([]);
+      setMaterials([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date());
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    Promise.all([
+      getTopics().catch(() => []),
+      getMaterials().catch(() => []),
+    ]).then(([topicsRes, materialsRes]) => {
+      if (cancelled) return;
+      setTopics(filterItemsByCurrentUser(topicsRes));
+      setMaterials(filterItemsByCurrentUser(materialsRes));
+    });
+
+    const handleFocus = () => {
+      setNow(new Date());
+      syncRemoteData();
+    };
+
+    const handleStorage = (event) => {
+      if (event.key === getUserStorageKey(STORAGE_KEY)) {
+        setCustomBlocks(readSavedBlocks());
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [syncRemoteData]);
+
+  useEffect(() => {
+    try {
+      writeUserJson(STORAGE_KEY, customBlocks);
+      window.dispatchEvent(
+        new CustomEvent('examerp:study-blocks-updated', { detail: customBlocks })
+      );
+    } catch (err) {
+      void err;
+    }
+  }, [customBlocks]);
+
+  const sourceOptions = useMemo(() => {
+    const topicItems = topics.map((t, i) => {
+      const idVal = t.topicId ?? t.id ?? i;
+      const cleanName = t.title || t.topicName || t.name || `Topic ${i + 1}`;
+      return {
+        key: `topic:${idVal}`,
+        kind: 'topic',
+        name: cleanName,
+        badge: 'TOPIC',
+        code: t.courseCode || t.subjectCode || t.code || 'TOPIC',
+      };
+    });
+
+    const materialItems = materials.map((m, i) => {
+      const idVal = m.materialId ?? m.id ?? i;
+      const rawLabel = m.fileName || m.title || `Material ${i + 1}`;
+      const cleanName = rawLabel.replace(/\.[^/.]+$/, '');
+      return {
+        key: `material:${idVal}`,
+        kind: 'material',
+        name: cleanName,
+        badge: 'MATERIAL',
+        code: m.courseCode || 'MATERIAL',
+      };
+    });
+
+    return [...topicItems, ...materialItems];
+  }, [topics, materials]);
+
+  const todayIso = useMemo(() => toIsoDate(now), [now]);
+
+  const weekDays = useMemo(() => {
+    return DAY_LABELS.map((label, idx) => {
+      const dateObj = new Date(weekStartDate);
+      dateObj.setDate(weekStartDate.getDate() + idx);
+      const isoDate = toIsoDate(dateObj);
+      const dayNumber = dateObj.getDate();
+
+      const dayEvents = customBlocks
+        .filter((ev) => ev.date === isoDate)
+        .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''))
+        .map((ev) => {
+          const start = ev.startTime || '09:00';
+          const dur = Number(ev.durationMinutes) || 60;
+          const end = ev.endTime || computeEndTimeFromStartAndDuration(start, dur);
+          const activityLabel = (ev.activityType || 'review').toUpperCase();
+          return {
+            ...ev,
+            activityLabel,
+            cardClass: resolveCardStyle(ev.type, ev.activityType),
+            timeLabel: `${start} · ${dur} MIN`,
+            rangeLabel: `${start} – ${end}`,
+          };
+        });
+
+      return {
+        name: `${label} ${dayNumber}`,
+        isoDate,
+        active: isoDate === todayIso,
+        events: dayEvents,
+      };
+    });
+  }, [weekStartDate, customBlocks, todayIso]);
+
+  const totalPlannedHours = useMemo(() => {
+    const totalMinutes = weekDays.reduce((sum, day) => {
+      const dayMins = day.events.reduce(
+        (dSum, ev) => dSum + (Number(ev.durationMinutes) || 0),
+        0
+      );
+      return sum + dayMins;
+    }, 0);
+    const hours = totalMinutes / 60;
+    return Number.isInteger(hours) ? hours : hours.toFixed(1);
+  }, [weekDays]);
+
+  const handleExportPdf = () => {
+    const pdfBlob = buildCalendarPdfBlob(
+      formatWeekRange(weekStartDate),
+      totalPlannedHours,
+      weekDays
+    );
+    const fileName = `examerp-calendar-${toIsoDate(weekStartDate)}.pdf`;
+    downloadPdfFile(pdfBlob, fileName);
+  };
+
   const handlePrevWeek = () => {
-    setCurrentWeekIndex((prev) => (prev > 0 ? prev - 1 : weeksData.length - 1));
+    setPlanNotice('');
+    setWeekStartDate((prev) => {
+      const next = new Date(prev);
+      next.setDate(prev.getDate() - 7);
+      return next;
+    });
   };
 
   const handleNextWeek = () => {
-    setCurrentWeekIndex((prev) => (prev < weeksData.length - 1 ? prev + 1 : 0));
+    setPlanNotice('');
+    setWeekStartDate((prev) => {
+      const next = new Date(prev);
+      next.setDate(prev.getDate() + 7);
+      return next;
+    });
   };
 
-  const currentWeek = weeksData[currentWeekIndex];
+  const handleJumpToToday = () => {
+    const currentNow = new Date();
+    setPlanNotice('');
+    setNow(currentNow);
+    setWeekStartDate(getStartOfWeek(currentNow));
+    syncRemoteData();
+  };
+
+  const openAddModal = () => {
+    syncRemoteData();
+    const currentNow = new Date();
+    const defaultDate = weekDays.some((d) => d.isoDate === toIsoDate(currentNow))
+      ? toIsoDate(currentNow)
+      : weekDays[0]?.isoDate || toIsoDate(currentNow);
+    const hh = String(currentNow.getHours()).padStart(2, '0');
+    const mm = String(currentNow.getMinutes()).padStart(2, '0');
+    const initialStart = `${hh}:${mm}`;
+    const initialDuration = 60;
+    const initialEnd = computeEndTimeFromStartAndDuration(initialStart, initialDuration);
+
+    setEditingBlockId(null);
+    setSelectedSources([]);
+    setAutoSyncTitle(true);
+    setBlockTitle('');
+    setBlockCode('STUDY');
+    setBlockDate(defaultDate);
+    setBlockTime(initialStart);
+    setBlockDuration(initialDuration);
+    setBlockEndTime(initialEnd);
+    setBlockActivity('review');
+    setBlockType('study-block-card');
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (ev) => {
+    syncRemoteData();
+    const start = ev.startTime || '09:00';
+    const dur = Number(ev.durationMinutes) || 60;
+    const end = ev.endTime || computeEndTimeFromStartAndDuration(start, dur);
+    const existingSources = Array.isArray(ev.sources) ? ev.sources : [];
+
+    setEditingBlockId(ev.id);
+    setSelectedSources(
+      existingSources.map((s) => ({
+        key: s.key,
+        kind: s.kind || 'topic',
+        name: s.name,
+        badge: (s.kind || 'topic').toUpperCase(),
+        code: ev.code || 'STUDY',
+      }))
+    );
+    setAutoSyncTitle(false);
+    setBlockTitle(ev.title || '');
+    setBlockCode(ev.code || 'STUDY');
+    setBlockDate(ev.date || toIsoDate(new Date()));
+    setBlockTime(start);
+    setBlockDuration(dur);
+    setBlockEndTime(end);
+    setBlockActivity(ev.activityType || 'review');
+    setBlockType(ev.type || 'study-block-card');
+    setIsModalOpen(true);
+  };
+
+  const handleStartTimeChange = (newStart) => {
+    setBlockTime(newStart);
+    const computedEnd = computeEndTimeFromStartAndDuration(newStart, blockDuration);
+    setBlockEndTime(computedEnd);
+  };
+
+  const handleEndTimeChange = (newEnd) => {
+    setBlockEndTime(newEnd);
+    const computedMins = computeDurationFromStartAndEnd(blockTime, newEnd);
+    setBlockDuration(computedMins);
+  };
+
+  const handleDurationChange = (newDurationVal) => {
+    setBlockDuration(newDurationVal);
+    const parsedMins = Number(newDurationVal);
+    if (!Number.isNaN(parsedMins) && parsedMins > 0) {
+      setBlockEndTime(computeEndTimeFromStartAndDuration(blockTime, parsedMins));
+    }
+  };
+
+  const handleActivityChange = (nextActivity) => {
+    setBlockActivity(nextActivity);
+    const currentCode = (blockCode || '').trim().toUpperCase();
+    if (
+      currentCode === 'STUDY' ||
+      currentCode === 'REVIEW' ||
+      currentCode === 'QUIZ' ||
+      currentCode === 'EXAM' ||
+      currentCode === 'PRACTICE'
+    ) {
+      if (nextActivity === 'exam') setBlockCode('EXAM');
+      else if (nextActivity === 'quiz') setBlockCode('QUIZ');
+      else if (nextActivity === 'practice') setBlockCode('PRACTICE');
+      else setBlockCode('REVIEW');
+    }
+  };
+
+  const handleToggleSource = (item) => {
+    setSelectedSources((prev) => {
+      const exists = prev.some((s) => s.key === item.key);
+      const nextList = exists
+        ? prev.filter((s) => s.key !== item.key)
+        : [...prev, item];
+
+      if (autoSyncTitle) {
+        setBlockTitle(nextList.map((s) => s.name).join(', '));
+      }
+      if (nextList.length > 0 && (blockCode === 'STUDY' || blockCode === 'TOPIC' || blockCode === 'MATERIAL')) {
+        setBlockCode(nextList[0].code || 'STUDY');
+      }
+
+      return nextList;
+    });
+  };
+
+  const handleSaveStudyBlock = async (e) => {
+    e.preventDefault();
+    const trimmedTitle = blockTitle.trim();
+    if (!trimmedTitle) return;
+
+    const computedDuration = computeDurationFromStartAndEnd(blockTime, blockEndTime);
+    const finalDuration = Number(blockDuration) > 0 ? Number(blockDuration) : computedDuration;
+
+    const payloadFields = {
+      date: blockDate,
+      startTime: blockTime,
+      endTime: blockEndTime,
+      durationMinutes: finalDuration,
+      title: trimmedTitle,
+      code: (blockCode || blockActivity.toUpperCase()).trim().toUpperCase(),
+      activityType: blockActivity,
+      type: blockType,
+      sources: selectedSources.map((s) => ({ key: s.key, name: s.name, kind: s.kind })),
+    };
+
+    if (editingBlockId) {
+      setCustomBlocks((prev) =>
+        prev.map((item) =>
+          item.id === editingBlockId ? { ...item, ...payloadFields } : item
+        )
+      );
+      setIsModalOpen(false);
+      setEditingBlockId(null);
+      return;
+    }
+
+    const newBlock = {
+      id: `custom-${Date.now()}`,
+      ...payloadFields,
+    };
+
+    setCustomBlocks((prev) => [...prev, newBlock]);
+    setIsModalOpen(false);
+
+    if (typeof onAddStudyBlock === 'function') {
+      await onAddStudyBlock(newBlock);
+    }
+  };
+
+  const handleDeleteCustomBlock = (id) => {
+    setCustomBlocks((prev) => prev.filter((item) => item.id !== id));
+    setPlanNotice('');
+  };
+
+  const handleAutoPlanWeek = () => {
+    const prioMap = readUserJson('examerp_topic_priorities_v1', {});
+    const catMap = readUserJson('examerp_topic_categories_v1', {});
+    const rawProfiles = readUserJson('examerp_exam_profiles_v1', []);
+    const examProfiles = Array.isArray(rawProfiles)
+      ? rawProfiles.filter((p) => p && p.isActive && p.examDate)
+      : [];
+
+    const activeExamByCode = new Map();
+    examProfiles.forEach((p) => {
+      const codeKey = String(p.courseCode || '').trim().toUpperCase();
+      if (!codeKey) return;
+      const existing = activeExamByCode.get(codeKey);
+      const currentKey = `${p.examDate} ${p.startTime || '09:00'}`;
+      const existingKey = existing ? `${existing.examDate} ${existing.startTime || '09:00'}` : '';
+      if (!existing || currentKey < existingKey) {
+        activeExamByCode.set(codeKey, p);
+      }
+    });
+
+    const pool = materials.length > 0
+      ? materials.map((m, idx) => {
+          const id = m.materialId ?? m.id ?? idx;
+          const conf = getItemConfidence('material', id, null) ?? 0;
+          const savedPrio = prioMap?.[id] ?? prioMap?.[String(id)];
+          const priority =
+            savedPrio === 'High' || savedPrio === 'Medium' || savedPrio === 'Low'
+              ? savedPrio
+              : conf < 50
+              ? 'High'
+              : conf < 85
+              ? 'Medium'
+              : 'Low';
+          const savedCat = catMap?.[id] ?? catMap?.[String(id)];
+          const code = String(
+            savedCat ||
+              (m.courseCode && String(m.courseCode).toUpperCase() !== 'FILE'
+                ? m.courseCode
+                : 'STUDY')
+          )
+            .trim()
+            .toUpperCase();
+          const matchedExam = activeExamByCode.get(code) || null;
+          return {
+            key: `material:${id}`,
+            kind: 'material',
+            title: (m.fileName || m.title || `Topic ${idx + 1}`).replace(/\.[^/.]+$/, ''),
+            code,
+            priority,
+            confidence: conf,
+            examDate: matchedExam?.examDate || null,
+            examStartTime: matchedExam?.startTime || '09:00',
+          };
+        })
+      : topics.map((t, idx) => {
+          const code = String(t.courseCode || 'TOPIC').trim().toUpperCase();
+          const matchedExam = activeExamByCode.get(code) || null;
+          return {
+            key: `topic:${t.topicId ?? t.id ?? idx}`,
+            kind: 'topic',
+            title: t.topicName || t.title || t.name || `Topic ${idx + 1}`,
+            code,
+            priority: 'High',
+            confidence: 0,
+            examDate: matchedExam?.examDate || null,
+            examStartTime: matchedExam?.startTime || '09:00',
+          };
+        });
+
+    if (pool.length === 0) {
+      setPlanNotice('Add materials or topics first so Auto-plan can schedule your week.');
+      return;
+    }
+
+    const rank = { High: 0, Medium: 1, Low: 2 };
+    const sorted = [...pool].sort((a, b) => {
+      const aHasUpcomingExam = Boolean(a.examDate && a.examDate >= todayIso);
+      const bHasUpcomingExam = Boolean(b.examDate && b.examDate >= todayIso);
+      if (aHasUpcomingExam !== bHasUpcomingExam) {
+        return aHasUpcomingExam ? -1 : 1;
+      }
+      if (aHasUpcomingExam && bHasUpcomingExam && a.examDate !== b.examDate) {
+        return a.examDate.localeCompare(b.examDate);
+      }
+      const pDiff = (rank[a.priority] ?? 1) - (rank[b.priority] ?? 1);
+      if (pDiff !== 0) return pDiff;
+      return a.confidence - b.confidence;
+    });
+
+    const currentNow = new Date();
+    const currentNowIso = toIsoDate(currentNow);
+    const currentNowMinutes = currentNow.getHours() * 60 + currentNow.getMinutes();
+
+    const candidateDays = weekDays.filter((d) => d.isoDate >= currentNowIso);
+    const targetDays = candidateDays.length > 0 ? candidateDays : weekDays;
+    const allSlotTimes = ['09:00', '14:00', '16:30', '18:30', '20:00'];
+
+    const nextBlocks = [...customBlocks];
+    let addedCount = 0;
+    let dayCursor = 0;
+
+    const hasTimeConflict = (dayIso, slotStart, slotDuration) => {
+      const slotStartMins = parseTimeToMinutes(slotStart);
+      const slotEndMins = slotStartMins + slotDuration;
+
+      const dayBlocks = nextBlocks.filter((b) => b.date === dayIso);
+      const blockOverlap = dayBlocks.some((b) => {
+        const bStart = parseTimeToMinutes(b.startTime || '09:00');
+        const bDur = Number(b.durationMinutes) || 60;
+        const bEnd = b.endTime ? parseTimeToMinutes(b.endTime) : bStart + bDur;
+        return slotStartMins < bEnd && slotEndMins > bStart;
+      });
+      if (blockOverlap) return true;
+
+      const examOverlap = examProfiles.some((ex) => {
+        if (ex.examDate !== dayIso) return false;
+        const eStart = parseTimeToMinutes(ex.startTime || '09:00');
+        const eEnd = ex.endTime ? parseTimeToMinutes(ex.endTime) : eStart + 60;
+        return slotStartMins < eEnd && slotEndMins > eStart;
+      });
+      return examOverlap;
+    };
+
+    sorted.slice(0, 6).forEach((item) => {
+      const orderedDays = item.examDate && item.examDate >= currentNowIso
+        ? targetDays.filter((d) => d.isoDate <= item.examDate)
+        : targetDays.map((_, idx) => targetDays[(dayCursor + idx) % targetDays.length]);
+
+      for (let i = 0; i < orderedDays.length; i += 1) {
+        const day = orderedDays[i];
+        const dayBlocks = nextBlocks.filter((b) => b.date === day.isoDate);
+        const alreadyScheduled = dayBlocks.some(
+          (b) => String(b.title || '').toLowerCase() === item.title.toLowerCase()
+        );
+        if (alreadyScheduled || dayBlocks.length >= 2) continue;
+
+        const validSlots = allSlotTimes.filter((slot) => {
+          const slotMins = parseTimeToMinutes(slot);
+          if (day.isoDate === currentNowIso && slotMins <= currentNowMinutes + 10) {
+            return false;
+          }
+          if (item.examDate === day.isoDate && slotMins + 60 > parseTimeToMinutes(item.examStartTime)) {
+            return false;
+          }
+          return !hasTimeConflict(day.isoDate, slot, 60);
+        });
+
+        const chosenStart = validSlots[0];
+        if (!chosenStart) continue;
+
+        const chosenEnd = computeEndTimeFromStartAndDuration(chosenStart, 60);
+
+        nextBlocks.push({
+          id: `auto-${Date.now()}-${addedCount}`,
+          date: day.isoDate,
+          startTime: chosenStart,
+          endTime: chosenEnd,
+          durationMinutes: 60,
+          title: item.title,
+          code: item.code,
+          activityType: item.confidence < 50 ? 'quiz' : 'review',
+          type: item.priority === 'High' ? 'high-priority-card' : 'study-block-card',
+          sources: [{ key: item.key, name: item.title, kind: item.kind }],
+        });
+        addedCount += 1;
+        if (!item.examDate) {
+          dayCursor = (dayCursor + 1) % targetDays.length;
+        }
+        break;
+      }
+    });
+
+    if (addedCount === 0) {
+      setPlanNotice('This week already has study blocks or no remaining valid time slots for your priority topics.');
+      return;
+    }
+
+    setCustomBlocks(nextBlocks);
+    setPlanNotice(`Scheduled ${addedCount} priority study ${addedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`);
+  };
+
+  const autoCountInWeek = useMemo(() => {
+    const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
+    return customBlocks.filter(
+      (ev) => weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-')
+    ).length;
+  }, [weekDays, customBlocks]);
+
+  const handleClearAutoPlanWeek = () => {
+    const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
+    const removedCount = customBlocks.filter(
+      (ev) => weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-')
+    ).length;
+    if (removedCount === 0) return;
+
+    setCustomBlocks((prev) =>
+      prev.filter(
+        (ev) => !(weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-'))
+      )
+    );
+    setPlanNotice(
+      `Cleared ${removedCount} auto-planned study ${removedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`
+    );
+  };
+
+  const darkActive = Boolean(isDarkMode);
+  const todayBadgeText = now.toLocaleString('en-US', { month: 'short', day: 'numeric' });
+  const liveTimeText = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
   return (
-    <div className={`calendar-view-wrapper ${isDarkMode ? 'dark-mode-on' : ''}`}>
+    <div className={`calendar-view-wrapper ${darkActive ? 'dark-mode-on' : ''}`}>
       <style>{`
         .calendar-view-wrapper {
           width: 100%;
@@ -140,53 +851,60 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           align-items: flex-start;
           margin-bottom: 1.5rem;
           width: 100%;
+          gap: 16px;
+          flex-wrap: wrap;
         }
 
         .calendar-kicker {
-          font-size: 0.75rem;
+          font-size: 0.72rem;
           font-weight: 700;
-          color: #4f46e5;
-          letter-spacing: 0.05em;
+          color: #6366f1;
+          letter-spacing: 0.08em;
           text-transform: uppercase;
+          display: block;
+          margin-bottom: 0.25rem;
         }
 
         .calendar-title {
           font-size: 2rem;
-          font-weight: 700;
-          margin: 0.2rem 0;
-          letter-spacing: -0.015em;
+          font-weight: 800;
+          margin: 0.15rem 0 0.35rem 0;
+          letter-spacing: -0.02em;
           color: #0f172a;
         }
 
+        .app-container.dark .calendar-title,
         .calendar-view-wrapper.dark-mode-on .calendar-title {
           color: #ffffff !important;
         }
 
         .calendar-subtitle {
-          font-size: 0.925rem;
+          font-size: 0.92rem;
           margin: 0;
           font-weight: 400;
           color: #64748b;
         }
 
+        .app-container.dark .calendar-subtitle,
         .calendar-view-wrapper.dark-mode-on .calendar-subtitle {
           color: #94a3b8 !important;
         }
 
         .header-actions {
           display: flex;
-          gap: 12px;
+          gap: 10px;
           align-items: center;
+          flex-wrap: wrap;
         }
 
         .add-study-block-btn {
           background-color: #4f46e5;
           color: #ffffff;
-          border: none;
-          padding: 0.7rem 1.35rem;
+          border: 1px solid #6366f1;
+          padding: 0.65rem 1.15rem;
           border-radius: 10px;
           font-weight: 600;
-          font-size: 0.9rem;
+          font-size: 0.85rem;
           cursor: pointer;
           white-space: nowrap;
           transition: background-color 0.2s ease;
@@ -196,54 +914,119 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           background-color: #4338ca;
         }
 
+        .auto-plan-btn {
+          background-color: rgba(79, 70, 229, 0.12);
+          color: #4f46e5;
+          border: 1px solid rgba(79, 70, 229, 0.35);
+          padding: 0.65rem 1.1rem;
+          border-radius: 10px;
+          font-weight: 700;
+          font-size: 0.85rem;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background-color 0.2s ease;
+        }
+
+        .auto-plan-btn:hover {
+          background-color: rgba(79, 70, 229, 0.2);
+        }
+
+        .app-container.dark .auto-plan-btn,
+        .calendar-view-wrapper.dark-mode-on .auto-plan-btn {
+          background-color: rgba(99, 102, 241, 0.2);
+          color: #c7d2fe;
+          border-color: rgba(129, 140, 248, 0.45);
+        }
+
+        .clear-auto-plan-btn {
+          background-color: rgba(239, 68, 68, 0.1);
+          color: #dc2626;
+          border: 1px solid rgba(239, 68, 68, 0.35);
+          padding: 0.65rem 1.05rem;
+          border-radius: 10px;
+          font-weight: 600;
+          font-size: 0.85rem;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background-color 0.2s ease;
+        }
+
+        .clear-auto-plan-btn:hover {
+          background-color: rgba(239, 68, 68, 0.18);
+        }
+
+        .app-container.dark .clear-auto-plan-btn,
+        .calendar-view-wrapper.dark-mode-on .clear-auto-plan-btn {
+          background-color: rgba(239, 68, 68, 0.16);
+          color: #fca5a5;
+          border-color: rgba(248, 113, 113, 0.4);
+        }
+
+        .calendar-plan-notice {
+          margin: 0 0 1rem;
+          padding: 0.65rem 1rem;
+          border-radius: 10px;
+          background: rgba(79, 70, 229, 0.12);
+          border: 1px solid rgba(99, 102, 241, 0.35);
+          color: #4338ca;
+          font-size: 0.82rem;
+          font-weight: 600;
+        }
+
+        .app-container.dark .calendar-plan-notice,
+        .calendar-view-wrapper.dark-mode-on .calendar-plan-notice {
+          color: #c7d2fe;
+        }
+
         .export-btn {
           background-color: #ffffff;
           border: 1px solid #cbd5e1;
-          color: #334155;
-          padding: 0.65rem 1.25rem;
+          color: #1e293b;
+          padding: 0.65rem 1.15rem;
           border-radius: 10px;
           font-weight: 600;
-          font-size: 0.875rem;
+          font-size: 0.85rem;
           cursor: pointer;
-          display: flex;
+          display: inline-flex;
           align-items: center;
           gap: 8px;
           white-space: nowrap;
+          transition: background-color 0.2s ease, border-color 0.2s ease;
         }
 
+        .app-container.dark .export-btn,
         .calendar-view-wrapper.dark-mode-on .export-btn {
-          background-color: rgba(255, 255, 255, 0.05) !important;
-          border-color: rgba(255, 255, 255, 0.15) !important;
+          background-color: #111827 !important;
+          border-color: #273249 !important;
           color: #f8fafc !important;
+        }
+
+        .app-container.dark .export-btn:hover,
+        .calendar-view-wrapper.dark-mode-on .export-btn:hover {
+          background-color: #192236 !important;
+          border-color: #384663 !important;
         }
 
         .calendar-nav-row {
           display: flex;
           justify-content: space-between;
           align-items: center;
-          margin-bottom: 1.5rem;
+          margin-bottom: 1.25rem;
           width: 100%;
-          background-color: #ffffff;
-          border: 1px solid #e2e8f0;
-          border-radius: 12px;
-          padding: 0.75rem 1.25rem;
-          box-sizing: border-box;
-        }
-
-        .calendar-view-wrapper.dark-mode-on .calendar-nav-row {
-          background: radial-gradient(circle at 15% 20%, #4338ca 0%, #1e1b4b 45%, #0f172a 100%) !important;
-          border-color: rgba(255, 255, 255, 0.15) !important;
+          gap: 12px;
+          flex-wrap: wrap;
         }
 
         .date-controls {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 10px;
+          flex-wrap: wrap;
         }
 
         .nav-arrow-btn {
           background-color: #ffffff;
-          border: 1px solid #e2e8f0;
+          border: 1px solid #cbd5e1;
           width: 36px;
           height: 36px;
           border-radius: 10px;
@@ -251,15 +1034,23 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           align-items: center;
           justify-content: center;
           cursor: pointer;
-          font-size: 1rem;
-          font-weight: bold;
+          font-size: 0.95rem;
+          font-weight: 700;
           color: #1e293b;
+          transition: background-color 0.2s ease, border-color 0.2s ease;
         }
 
+        .app-container.dark .nav-arrow-btn,
         .calendar-view-wrapper.dark-mode-on .nav-arrow-btn {
-          background-color: rgba(255, 255, 255, 0.08) !important;
-          border-color: rgba(255, 255, 255, 0.15) !important;
-          color: #f8fafc !important;
+          background-color: #111827 !important;
+          border-color: #273249 !important;
+          color: #e2e8f0 !important;
+        }
+
+        .app-container.dark .nav-arrow-btn:hover,
+        .calendar-view-wrapper.dark-mode-on .nav-arrow-btn:hover {
+          background-color: #192236 !important;
+          border-color: #384663 !important;
         }
 
         .current-date-range {
@@ -269,36 +1060,86 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           color: #0f172a;
         }
 
+        .app-container.dark .current-date-range,
         .calendar-view-wrapper.dark-mode-on .current-date-range {
-          color: #ffffff !important;
+          color: #f8fafc !important;
+        }
+
+        .today-pill-btn {
+          background-color: #ffffff;
+          border: 1px solid #cbd5e1;
+          color: #1e293b;
+          padding: 0.35rem 0.75rem;
+          border-radius: 999px;
+          font-size: 0.76rem;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .today-pill-btn:hover {
+          background-color: #f1f5f9;
+        }
+
+        .app-container.dark .today-pill-btn,
+        .calendar-view-wrapper.dark-mode-on .today-pill-btn {
+          background-color: #111827 !important;
+          border-color: #273249 !important;
+          color: #e2e8f0 !important;
+        }
+
+        .app-container.dark .today-pill-btn:hover,
+        .calendar-view-wrapper.dark-mode-on .today-pill-btn:hover {
+          background-color: #192236 !important;
+          border-color: #384663 !important;
+        }
+
+        .live-status-badge {
+          font-size: 0.75rem;
+          font-weight: 600;
+          color: #4f46e5;
+          background: rgba(79, 70, 229, 0.12);
+          padding: 0.35rem 0.7rem;
+          border-radius: 999px;
+          white-space: nowrap;
+        }
+
+        .app-container.dark .live-status-badge,
+        .calendar-view-wrapper.dark-mode-on .live-status-badge {
+          color: #c7d2fe;
+          background: rgba(99, 102, 241, 0.2);
+          border: 1px solid rgba(129, 140, 248, 0.25);
         }
 
         .calendar-legend {
           display: flex;
           gap: 20px;
           font-size: 0.8rem;
-          font-weight: 500;
-          color: #64748b;
+          font-weight: 600;
+          color: #475569;
         }
 
+        .app-container.dark .calendar-legend,
         .calendar-view-wrapper.dark-mode-on .calendar-legend {
-          color: #94a3b8 !important;
+          color: #cbd5e1 !important;
         }
 
         .legend-item {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 7px;
         }
 
         .dot {
           width: 8px;
           height: 8px;
           border-radius: 50%;
+          display: inline-block;
         }
 
-        .dot.high-priority { background-color: #ef4444; }
-        .dot.study-block { background-color: #4f46e5; }
+        .dot.high-priority { background-color: #f43f5e; }
+        .dot.study-block { background-color: #6366f1; }
 
         .calendar-card {
           background-color: #ffffff;
@@ -310,29 +1151,30 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           overflow: hidden;
         }
 
-        /* Diri gi-apply ang exact gradient background color nga imong gusto! */
+        .app-container.dark .calendar-card,
         .calendar-view-wrapper.dark-mode-on .calendar-card {
-          background: radial-gradient(circle at 15% 20%, #4338ca 0%, #1e1b4b 45%, #0f172a 100%) !important;
-          border-color: rgba(255, 255, 255, 0.15) !important;
+          background-color: #0b101d !important;
+          border-color: #1e293b !important;
         }
 
         .calendar-grid {
           display: grid;
           grid-template-columns: repeat(7, 1fr);
           width: 100%;
-          min-height: 520px;
+          min-height: 480px;
         }
 
         .day-column {
           display: flex;
           flex-direction: column;
-          background-color: #ffffff;
-          border-right: 1px solid #f1f5f9;
+          background-color: transparent;
+          border-right: 1px solid #e2e8f0;
+          min-width: 0;
         }
 
+        .app-container.dark .day-column,
         .calendar-view-wrapper.dark-mode-on .day-column {
-          background-color: transparent !important;
-          border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+          border-right: 1px solid #1a2234 !important;
         }
 
         .day-column:last-child {
@@ -340,121 +1182,493 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         }
 
         .day-header {
-          padding: 1.1rem 0;
+          padding: 0.9rem 0.5rem;
           text-align: center;
-          font-size: 0.75rem;
+          font-size: 0.72rem;
           font-weight: 700;
-          letter-spacing: 0.05em;
+          letter-spacing: 0.06em;
           text-transform: uppercase;
-          background-color: #f1f5f9;
-          color: #94a3b8;
-          border-bottom: 1px solid #f1f5f9;
+          background-color: #f8fafc;
+          color: #64748b;
+          border-bottom: 1px solid #e2e8f0;
         }
 
+        .app-container.dark .day-header,
         .calendar-view-wrapper.dark-mode-on .day-header {
-          background-color: rgba(255, 255, 255, 0.04) !important;
-          color: #c7d2fe !important;
-          border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+          background-color: #101729 !important;
+          color: #94a3b8 !important;
+          border-bottom: 1px solid #1a2234 !important;
         }
 
         .day-header.active-day {
           color: #4f46e5;
-          background-color: #f8fafc;
+          background-color: #eef2ff;
         }
 
+        .app-container.dark .day-header.active-day,
         .calendar-view-wrapper.dark-mode-on .day-header.active-day {
-          color: #818cf8 !important;
-          background-color: rgba(255, 255, 255, 0.08) !important;
+          color: #c7d2fe !important;
+          background-color: #242b52 !important;
         }
 
         .day-events {
-          padding: 1rem 0.75rem;
+          padding: 0.85rem 0.65rem;
           display: flex;
           flex-direction: column;
-          gap: 12px;
+          gap: 10px;
           flex: 1;
         }
 
         .empty-day-text {
-          font-size: 0.75rem;
+          font-size: 0.74rem;
           text-align: center;
           margin-top: 2rem;
           font-weight: 500;
-          color: #cbd5e1;
+          color: #94a3b8;
         }
 
+        .app-container.dark .empty-day-text,
         .calendar-view-wrapper.dark-mode-on .empty-day-text {
-          color: rgba(255, 255, 255, 0.3) !important;
+          color: #475569 !important;
         }
 
         .event-card {
-          padding: 0.9rem 1.0rem;
-          border-radius: 12px;
+          padding: 0.8rem 0.85rem;
+          border-radius: 10px;
           display: flex;
           flex-direction: column;
-          gap: 4px;
+          gap: 5px;
           box-sizing: border-box;
+          position: relative;
+          border: 1px solid transparent;
+          transition: transform 0.15s ease, border-color 0.15s ease;
+        }
+
+        .event-card:hover {
+          transform: translateY(-1px);
         }
 
         .high-priority-card {
           background-color: #fff1f2;
-          border-left: 4px solid #f43f5e;
+          border-left: 3px solid #f43f5e;
         }
 
+        .app-container.dark .high-priority-card,
         .calendar-view-wrapper.dark-mode-on .high-priority-card {
-          background-color: rgba(244, 63, 94, 0.2) !important;
+          background-color: #2a1322 !important;
+          border-color: rgba(244, 63, 94, 0.22) !important;
+          border-left: 3px solid #fb7185 !important;
         }
 
         .study-block-card {
-          background-color: #eff6ff;
-          border-left: 4px solid #3b82f6;
+          background-color: #eef2ff;
+          border-left: 3px solid #6366f1;
         }
 
+        .app-container.dark .study-block-card,
         .calendar-view-wrapper.dark-mode-on .study-block-card {
-          background-color: rgba(59, 130, 246, 0.2) !important;
+          background-color: #161b38 !important;
+          border-color: rgba(99, 102, 241, 0.24) !important;
+          border-left: 3px solid #818cf8 !important;
         }
 
         .exam-card {
-          background-color: #f0fdf4;
-          border-left: 4px solid #22c55e;
+          background-color: #ecfdf5;
+          border-left: 3px solid #10b981;
         }
 
+        .app-container.dark .exam-card,
         .calendar-view-wrapper.dark-mode-on .exam-card {
-          background-color: rgba(34, 197, 94, 0.2) !important;
+          background-color: #0d2723 !important;
+          border-color: rgba(16, 185, 129, 0.24) !important;
+          border-left: 3px solid #34d399 !important;
+        }
+
+        .event-top-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 6px;
         }
 
         .event-time {
           font-size: 0.65rem;
           font-weight: 700;
           text-transform: uppercase;
-          letter-spacing: 0.03em;
-          color: #94a3b8;
+          letter-spacing: 0.04em;
+          color: #64748b;
         }
 
+        .app-container.dark .event-time,
         .calendar-view-wrapper.dark-mode-on .event-time {
           color: #94a3b8 !important;
         }
 
+        .event-card-actions {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+        }
+
+        .edit-block-btn,
+        .delete-block-btn {
+          border: none;
+          background: transparent;
+          color: #94a3b8;
+          cursor: pointer;
+          font-size: 0.72rem;
+          padding: 0 2px;
+          line-height: 1;
+        }
+
+        .edit-block-btn:hover {
+          color: #818cf8;
+        }
+
+        .delete-block-btn:hover {
+          color: #fb7185;
+        }
+
         .event-title {
-          margin: 2px 0;
-          font-size: 0.85rem;
+          margin: 1px 0;
+          font-size: 0.88rem;
           font-weight: 700;
           line-height: 1.25;
           color: #0f172a;
+          word-break: break-word;
         }
 
+        .app-container.dark .event-title,
         .calendar-view-wrapper.dark-mode-on .event-title {
           color: #ffffff !important;
         }
 
+        .event-sources-note {
+          font-size: 0.68rem;
+          color: #64748b;
+          line-height: 1.25;
+        }
+
+        .app-container.dark .event-sources-note,
+        .calendar-view-wrapper.dark-mode-on .event-sources-note {
+          color: #cbd5e1;
+        }
+
+        .event-meta-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 6px;
+          margin-top: 2px;
+        }
+
         .event-code {
-          font-size: 0.7rem;
-          font-weight: 600;
+          font-size: 0.66rem;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
           color: #64748b;
         }
 
+        .app-container.dark .event-code,
         .calendar-view-wrapper.dark-mode-on .event-code {
-          color: #cbd5e1 !important;
+          color: #94a3b8 !important;
+        }
+
+        .event-activity-pill {
+          font-size: 0.6rem;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          padding: 2px 6px;
+          border-radius: 5px;
+          background: rgba(99, 102, 241, 0.14);
+          color: #4f46e5;
+        }
+
+        .app-container.dark .event-activity-pill,
+        .calendar-view-wrapper.dark-mode-on .event-activity-pill {
+          background: rgba(255, 255, 255, 0.08);
+          color: #e2e8f0;
+        }
+
+        .study-modal-backdrop {
+          position: fixed;
+          inset: 0;
+          background: rgba(2, 6, 23, 0.72);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 1000;
+          padding: 16px;
+        }
+
+        .study-modal-card {
+          width: 100%;
+          max-width: 500px;
+          max-height: 90vh;
+          overflow-y: auto;
+          background: #ffffff;
+          color: #0f172a;
+          border-radius: 16px;
+          padding: 20px;
+          box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+
+        .app-container.dark .study-modal-card,
+        .calendar-view-wrapper.dark-mode-on .study-modal-card {
+          background: #111827;
+          color: #f8fafc;
+          border: 1px solid #273249;
+        }
+
+        .study-modal-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
+
+        .study-modal-header h3 {
+          margin: 0;
+          font-size: 1.1rem;
+          font-weight: 700;
+        }
+
+        .modal-close-x {
+          background: transparent;
+          border: none;
+          color: inherit;
+          font-size: 1rem;
+          cursor: pointer;
+          padding: 4px 8px;
+        }
+
+        .modal-field {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .modal-label-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+        }
+
+        .modal-field label {
+          font-size: 0.8rem;
+          font-weight: 600;
+        }
+
+        .auto-sync-label {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 0.72rem;
+          font-weight: 500;
+          cursor: pointer;
+        }
+
+        .multi-source-list {
+          max-height: 145px;
+          overflow-y: auto;
+          border: 1px solid #cbd5e1;
+          border-radius: 10px;
+          padding: 8px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          background: #f8fafc;
+        }
+
+        .app-container.dark .multi-source-list,
+        .calendar-view-wrapper.dark-mode-on .multi-source-list {
+          background: #0b101d;
+          border-color: #273249;
+        }
+
+        .multi-source-item {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px 8px;
+          border-radius: 8px;
+          cursor: pointer;
+          font-size: 0.8rem;
+        }
+
+        .multi-source-item:hover {
+          background: rgba(99, 102, 241, 0.1);
+        }
+
+        .multi-source-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .multi-source-badge {
+          font-size: 0.65rem;
+          font-weight: 700;
+          padding: 2px 6px;
+          border-radius: 6px;
+          background: rgba(99, 102, 241, 0.15);
+          color: #6366f1;
+          flex-shrink: 0;
+        }
+
+        .modal-empty-hint {
+          font-size: 0.78rem;
+          color: #64748b;
+          padding: 6px;
+        }
+
+        .modal-field input,
+        .modal-field select {
+          padding: 9px 11px;
+          border-radius: 8px;
+          border: 1px solid #cbd5e1;
+          font-size: 0.875rem;
+          background: #ffffff;
+          color: #0f172a;
+        }
+
+        .app-container.dark .modal-field input,
+        .app-container.dark .modal-field select,
+        .calendar-view-wrapper.dark-mode-on .modal-field input,
+        .calendar-view-wrapper.dark-mode-on .modal-field select {
+          background: #0b101d;
+          color: #f8fafc;
+          border-color: #273249;
+        }
+
+        .modal-row-2 {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+
+        .modal-row-3 {
+          display: grid;
+          grid-template-columns: 1fr 1fr 1fr;
+          gap: 10px;
+        }
+
+        .modal-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 10px;
+          margin-top: 6px;
+        }
+
+        .modal-cancel-btn {
+          padding: 8px 14px;
+          border-radius: 8px;
+          border: 1px solid #cbd5e1;
+          background: transparent;
+          color: inherit;
+          cursor: pointer;
+          font-weight: 600;
+        }
+
+        .modal-save-btn {
+          padding: 8px 16px;
+          border-radius: 8px;
+          border: none;
+          background: #4f46e5;
+          color: #ffffff;
+          cursor: pointer;
+          font-weight: 600;
+        }
+
+        @media (max-width: 900px) {
+          .calendar-grid {
+            grid-template-columns: repeat(2, 1fr);
+            min-height: auto;
+          }
+
+          .day-column {
+            border-right: 1px solid #e2e8f0;
+            border-bottom: 1px solid #e2e8f0;
+          }
+
+          .app-container.dark .day-column,
+          .calendar-view-wrapper.dark-mode-on .day-column {
+            border-right: 1px solid #1a2234 !important;
+            border-bottom: 1px solid #1a2234 !important;
+          }
+        }
+
+        @media (max-width: 768px) {
+          .calendar-header {
+            flex-direction: column;
+            align-items: stretch;
+          }
+
+          .calendar-title {
+            font-size: 1.5rem;
+          }
+
+          .header-actions {
+            width: 100%;
+          }
+
+          .auto-plan-btn,
+          .clear-auto-plan-btn,
+          .add-study-block-btn,
+          .export-btn {
+            flex: 1 1 140px;
+            justify-content: center;
+            text-align: center;
+          }
+
+          .date-controls {
+            flex-wrap: wrap;
+            width: 100%;
+          }
+
+          .calendar-nav-row {
+            flex-direction: column;
+            align-items: flex-start;
+          }
+
+          .calendar-grid {
+            grid-template-columns: 1fr;
+            min-height: auto;
+          }
+
+          .day-column {
+            border-right: none !important;
+            border-bottom: 1px solid #e2e8f0;
+          }
+
+          .app-container.dark .day-column,
+          .calendar-view-wrapper.dark-mode-on .day-column {
+            border-bottom: 1px solid #1a2234 !important;
+          }
+
+          .day-column:last-child {
+            border-bottom: none;
+          }
+
+          .day-events {
+            padding: 0.75rem;
+          }
+
+          .empty-day-text {
+            margin-top: 0.5rem;
+            margin-bottom: 0.5rem;
+          }
+
+          .modal-row-2,
+          .modal-row-3 {
+            grid-template-columns: 1fr;
+          }
         }
       `}</style>
 
@@ -463,57 +1677,140 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           <div>
             <span className="calendar-kicker">SMART STUDY PLAN</span>
             <h1 className="calendar-title">Your priority calendar</h1>
-            <p className="calendar-subtitle">18 focused hours planned around your confidence and exam dates.</p>
+            <p className="calendar-subtitle">
+              {totalPlannedHours} focused hours planned around your confidence and exam dates.
+            </p>
           </div>
           <div className="header-actions">
-            <button 
-              className="add-study-block-btn" 
-              onClick={() => {
-                if (typeof onAddStudyBlock === 'function') {
-                  onAddStudyBlock();
-                } else {
-                  alert('Add study block clicked!');
-                }
-              }}
+            <button
+              className="auto-plan-btn"
+              type="button"
+              onClick={handleAutoPlanWeek}
+            >
+              ✦ Auto-plan week
+            </button>
+            {autoCountInWeek > 0 && (
+              <button
+                className="clear-auto-plan-btn"
+                type="button"
+                onClick={handleClearAutoPlanWeek}
+              >
+                Clear auto-plan ({autoCountInWeek})
+              </button>
+            )}
+            <button
+              className="add-study-block-btn"
+              type="button"
+              onClick={openAddModal}
             >
               + Add study block
             </button>
-            <button className="export-btn" onClick={() => alert('Export calendar clicked!')}>
-              📥 Export calendar
+            <button
+              className="export-btn"
+              type="button"
+              onClick={handleExportPdf}
+            >
+              <span>⬇</span> Export calendar
             </button>
           </div>
         </div>
 
+        {planNotice && (
+          <div className="calendar-plan-notice">{planNotice}</div>
+        )}
+
         <div className="calendar-nav-row">
           <div className="date-controls">
-            <button className="nav-arrow-btn" onClick={handlePrevWeek}>&larr;</button>
-            <span className="current-date-range">{currentWeek.range}</span>
-            <button className="nav-arrow-btn" onClick={handleNextWeek}>&rarr;</button>
+            <button
+              className="nav-arrow-btn"
+              type="button"
+              onClick={handlePrevWeek}
+              aria-label="Previous week"
+            >
+              &larr;
+            </button>
+            <span className="current-date-range">{formatWeekRange(weekStartDate)}</span>
+            <button
+              className="nav-arrow-btn"
+              type="button"
+              onClick={handleNextWeek}
+              aria-label="Next week"
+            >
+              &rarr;
+            </button>
+            <button
+              type="button"
+              className="today-pill-btn"
+              onClick={handleJumpToToday}
+            >
+              Today ({todayBadgeText})
+            </button>
+            <span className="live-status-badge">
+              Time &bull; {liveTimeText}
+            </span>
           </div>
+
           <div className="calendar-legend">
-            <span className="legend-item"><span className="dot high-priority"></span> High priority</span>
-            <span className="legend-item"><span className="dot study-block"></span> Study block</span>
+            <span className="legend-item">
+              <span className="dot high-priority"></span> High priority
+            </span>
+            <span className="legend-item">
+              <span className="dot study-block"></span> Study block
+            </span>
           </div>
         </div>
 
         <div className="calendar-card">
           <div className="calendar-grid">
-            {currentWeek.days.map((day, idx) => (
-              <div key={idx} className="day-column">
+            {weekDays.map((day) => (
+              <div key={day.isoDate} className="day-column">
                 <div className={`day-header ${day.active ? 'active-day' : ''}`}>
                   {day.name}
                 </div>
                 <div className="day-events">
-                  {day.events.length > 0 ? (
+                  {day.events.length === 0 ? (
+                    <div className="empty-day-text">No tasks</div>
+                  ) : (
                     day.events.map((ev) => (
-                      <div key={ev.id} className={`event-card ${ev.type}`}>
-                        <span className="event-time">{ev.time}</span>
+                      <div key={ev.id} className={`event-card ${ev.cardClass}`}>
+                        <div className="event-top-row">
+                          <span className="event-time">{ev.timeLabel}</span>
+                          <div className="event-card-actions">
+                            <button
+                              type="button"
+                              className="edit-block-btn"
+                              title="Edit study block"
+                              aria-label="Edit study block"
+                              onClick={() => openEditModal(ev)}
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="delete-block-btn"
+                              title="Delete study block"
+                              aria-label="Delete study block"
+                              onClick={() => handleDeleteCustomBlock(ev.id)}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+
                         <h4 className="event-title">{ev.title}</h4>
-                        <span className="event-code">{ev.code}</span>
+
+                        {Array.isArray(ev.sources) && ev.sources.length > 1 && (
+                          <div className="event-sources-note">
+                            {ev.sources.map((s) => s.name).join(' • ')}
+                          </div>
+                        )}
+
+                        <div className="event-meta-row">
+                          <span className="event-code">{ev.code}</span>
+                          <span className="event-activity-pill">{ev.activityLabel}</span>
+                        </div>
                       </div>
                     ))
-                  ) : (
-                    <div className="empty-day-text">No tasks</div>
                   )}
                 </div>
               </div>
@@ -521,6 +1818,190 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           </div>
         </div>
       </div>
+
+      {isModalOpen && (
+        <div
+          className="study-modal-backdrop"
+          onClick={() => {
+            setIsModalOpen(false);
+            setEditingBlockId(null);
+          }}
+        >
+          <form
+            className="study-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveStudyBlock}
+          >
+            <div className="study-modal-header">
+              <h3>{editingBlockId ? 'Edit Study Block' : 'Add Study Block'}</h3>
+              <button
+                type="button"
+                className="modal-close-x"
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingBlockId(null);
+                }}
+                aria-label="Close modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="modal-field">
+              <label>Topics / Materials (Select one or more)</label>
+              <div className="multi-source-list">
+                {sourceOptions.length === 0 ? (
+                  <div className="modal-empty-hint">
+                    No topics or materials yet. You can still type a custom title below.
+                  </div>
+                ) : (
+                  sourceOptions.map((item) => {
+                    const checked = selectedSources.some((s) => s.key === item.key);
+                    return (
+                      <label key={item.key} className="multi-source-item">
+                        <span className="multi-source-left">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleSource(item)}
+                          />
+                          <span>{item.name}</span>
+                        </span>
+                        <span className="multi-source-badge">{item.badge}</span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="modal-field">
+              <div className="modal-label-row">
+                <label>Study Block Title</label>
+                <label className="auto-sync-label">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncTitle}
+                    onChange={(e) => setAutoSyncTitle(e.target.checked)}
+                  />
+                  Auto-fill from selection
+                </label>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="e.g., Graph traversal, Dynamic programming"
+                value={blockTitle}
+                onChange={(e) => {
+                  setAutoSyncTitle(false);
+                  setBlockTitle(e.target.value);
+                }}
+              />
+            </div>
+
+            <div className="modal-row-2">
+              <div className="modal-field">
+                <label>Course / Tag Code</label>
+                <input
+                  type="text"
+                  placeholder="e.g., CS301, EXAM"
+                  value={blockCode}
+                  onChange={(e) => setBlockCode(e.target.value)}
+                />
+              </div>
+
+              <div className="modal-field">
+                <label>Date</label>
+                <input
+                  type="date"
+                  required
+                  value={blockDate}
+                  onChange={(e) => setBlockDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="modal-row-3">
+              <div className="modal-field">
+                <label>Start Time</label>
+                <input
+                  type="time"
+                  required
+                  value={blockTime}
+                  onChange={(e) => handleStartTimeChange(e.target.value)}
+                />
+              </div>
+
+              <div className="modal-field">
+                <label>End Time</label>
+                <input
+                  type="time"
+                  required
+                  value={blockEndTime}
+                  onChange={(e) => handleEndTimeChange(e.target.value)}
+                />
+              </div>
+
+              <div className="modal-field">
+                <label>Duration (mins)</label>
+                <input
+                  type="number"
+                  min="5"
+                  max="720"
+                  required
+                  value={blockDuration}
+                  onChange={(e) => handleDurationChange(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="modal-row-2">
+              <div className="modal-field">
+                <label>Activity</label>
+                <select
+                  value={blockActivity}
+                  onChange={(e) => handleActivityChange(e.target.value)}
+                >
+                  <option value="review">Review</option>
+                  <option value="practice">Practice</option>
+                  <option value="quiz">Quiz</option>
+                  <option value="exam">Exam</option>
+                </select>
+              </div>
+
+              <div className="modal-field">
+                <label>Priority Type</label>
+                <select
+                  value={blockType}
+                  onChange={(e) => setBlockType(e.target.value)}
+                >
+                  <option value="study-block-card">Study block</option>
+                  <option value="high-priority-card">High priority</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="modal-cancel-btn"
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingBlockId(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="modal-save-btn"
+              >
+                {editingBlockId ? 'Update block' : 'Save block'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
