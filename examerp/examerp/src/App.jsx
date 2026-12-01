@@ -1,108 +1,218 @@
-import React, { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
-import Dashboard from './components/Dashboard';
-import MaterialsView from './components/MaterialsView';
-import DiagnosticQuizView from './components/DiagnosticQuiz';
-import StudyCalendarView from './components/StudyCalendar';
 import Login from './components/Login';
 import Register from './components/Register';
 import ForgotPassword from './components/ForgotPassword';
-import { getMaterials } from './services/api';
+import {
+  getMaterials,
+  getSavedThemeMode,
+  saveThemeMode,
+} from './services/api';
+import { getItemConfidence } from './utils/confidenceStore';
+import {
+  filterItemsByCurrentUser,
+  getStoredUserId,
+  migrateLegacyStorageForUser,
+} from './utils/userStorage';
 import './App.css';
 
-export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
-  const [authView, setAuthView] = useState('login'); 
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const ExamProfiles = lazy(() => import('./components/ExamProfiles'));
+const MaterialsView = lazy(() => import('./components/MaterialsView'));
+const DiagnosticQuizView = lazy(() => import('./components/DiagnosticQuiz'));
+const StudyCalendarView = lazy(() => import('./components/StudyCalendar'));
+const PersonalizedPlan = lazy(() => import('./components/PersonalizedPlan'));
+const MyProfile = lazy(() => import('./components/MyProfile'));
 
-  const [currentView, setCurrentView] = useState('dashboard');
-  const [darkMode, setDarkMode] = useState(false);
+const AUTH_SESSION_KEY = 'examerp_auth_user_v1';
+const VIEW_SESSION_KEY = 'examerp_current_view_v1';
+
+function readSavedAuthUser() {
+  try {
+    const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) {
+    void err;
+    return null;
+  }
+}
+
+function readSavedView() {
+  try {
+    return sessionStorage.getItem(VIEW_SESSION_KEY) || 'dashboard';
+  } catch (err) {
+    void err;
+    return 'dashboard';
+  }
+}
+
+export default function App() {
+  const [currentUser, setCurrentUser] = useState(() => readSavedAuthUser());
+  const isAuthenticated = Boolean(currentUser);
+  const [authView, setAuthView] = useState('login');
+
+  const [currentView, setCurrentView] = useState(() => readSavedView());
+  const [darkMode, setDarkMode] = useState(() => getSavedThemeMode());
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const [exams, setExams] = useState([]);
 
-  const [studyTasks, setStudyTasks] = useState([
-    { id: 1, date: '2026-05-18', time: '9:00 • 60 MIN', title: 'Graph traversal', course: 'CS301', priority: 'high' },
-    { id: 2, date: '2026-05-18', time: '14:00 • 45 MIN', title: 'Vector spaces', course: 'MA202', priority: 'normal' },
-    { id: 3, date: '2026-05-19', time: '10:00 • 60 MIN', title: 'Dynamic programming', course: 'CS301', priority: 'high' },
-    { id: 4, date: '2026-05-19', time: '16:00 • 45 MIN', title: 'Quantum states', course: 'PH104', priority: 'normal' },
-    { id: 5, date: '2026-05-20', time: '9:30 • 60 MIN', title: 'Practice quiz', course: 'CS301', priority: 'normal' },
-    { id: 6, date: '2026-05-21', time: '11:00 • 60 MIN', title: 'Weak topics review', course: 'CS301', priority: 'high' },
-  ]);
+  const currentUserId = getStoredUserId(currentUser);
 
-  // Mo-fetch sa materials gikan sa database inig-load sa app
   useEffect(() => {
-    getMaterials()
+    try {
+      sessionStorage.setItem(VIEW_SESSION_KEY, currentView);
+    } catch (err) {
+      void err;
+    }
+  }, [currentView]);
+
+  useEffect(() => {
+    saveThemeMode(darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    migrateLegacyStorageForUser(currentUser);
+    let cancelled = false;
+
+    getMaterials(currentUserId)
       .then((data) => {
-        if (data && data.length > 0) {
-          const formatted = data.map((item) => ({
-            id: item.materialId,
-            code: item.courseCode || 'FILE',
-            name: item.fileName,
-            date: item.uploadedAt ? item.uploadedAt.substring(0, 10) : '2026-06-01',
-            confidence: 50,
-            status: 'In progress',
-            material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'}`,
-          }));
-          setExams(formatted);
-        }
+        if (cancelled || !Array.isArray(data)) return;
+        const userMaterials = filterItemsByCurrentUser(data, currentUser);
+        const formatted = userMaterials.map((item) => ({
+          id: item.materialId,
+          materialId: item.materialId,
+          code: item.courseCode || 'FILE',
+          name: item.fileName,
+          fileType: item.fileType || '',
+          extractedText: item.extractedText || '',
+          date: item.uploadedAt ? item.uploadedAt.substring(0, 10) : '2026-06-01',
+          confidence: getItemConfidence('material', item.materialId, 0) ?? 0,
+          status: 'In progress',
+          material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'}`,
+        }));
+        setExams(formatted);
       })
       .catch((error) => console.error('Error fetching materials in App:', error));
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, currentUserId, currentUser]);
+
+  const handleToggleTheme = () => {
+    setDarkMode((prev) => !prev);
+  };
 
   const handleAddMaterial = (newMaterial) => {
-    setExams((prev) => [newMaterial, ...prev]);
+    setExams((prev) => {
+      const list = Array.isArray(prev) ? prev : [];
+      return [newMaterial, ...list];
+    });
+  };
+
+  const handleDeleteMaterial = (deletedId) => {
+    setExams((prev) =>
+      (Array.isArray(prev) ? prev : []).filter(
+        (ex) => String(ex.id ?? ex.materialId) !== String(deletedId)
+      )
+    );
   };
 
   const handleUpdateConfidence = (id, newConfidence) => {
     setExams((prev) =>
-      prev.map((ex) => (ex.id === id ? { ...ex, confidence: newConfidence } : ex))
+      (Array.isArray(prev) ? prev : []).map((ex) =>
+        ex.id === id || ex.materialId === id ? { ...ex, confidence: newConfidence } : ex
+      )
     );
   };
 
-  const handleAddTask = (newTask) => {
-    setStudyTasks((prev) => [...prev, newTask]);
+  const handleCompleteQuiz = (result) => {
+    if (!result || typeof result !== 'object') return;
+    if (Array.isArray(result)) {
+      setExams(result);
+      return;
+    }
+
+    const targetId = result.topic?.id ?? result.topic?.materialId;
+    const score = Number(result.score);
+    const total = Number(result.total);
+    const computedConfidence =
+      Number.isFinite(score) && Number.isFinite(total) && total > 0
+        ? Math.round((score / total) * 100)
+        : null;
+
+    if (!targetId || computedConfidence === null) return;
+
+    setExams((prev) =>
+      (Array.isArray(prev) ? prev : []).map((ex) =>
+        ex.id === targetId || ex.materialId === targetId
+          ? { ...ex, confidence: computedConfidence, status: 'Completed' }
+          : ex
+      )
+    );
   };
 
-  const handleDeleteTask = (id) => {
-    setStudyTasks((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const handleLoginSuccess = (userData) => {
-    setCurrentUser(userData);
-    setIsAuthenticated(true);
+  const handleLoginSuccess = (responseData) => {
+    const rawUser = responseData?.user || responseData?.data || responseData;
+    try {
+      sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(rawUser));
+    } catch (err) {
+      void err;
+    }
+    migrateLegacyStorageForUser(rawUser);
+    setExams([]);
+    setCurrentUser(rawUser);
+    setCurrentView('dashboard');
   };
 
   const handleLogout = () => {
+    try {
+      sessionStorage.removeItem(AUTH_SESSION_KEY);
+      sessionStorage.removeItem(VIEW_SESSION_KEY);
+    } catch (err) {
+      void err;
+    }
+    setShowLogoutConfirm(false);
+    setIsMobileMenuOpen(false);
     setCurrentUser(null);
-    setIsAuthenticated(false);
+    setExams([]);
+    setCurrentView('dashboard');
+  };
+
+  const requestLogout = () => {
+    setIsMobileMenuOpen(false);
+    setShowLogoutConfirm(true);
   };
 
   if (!isAuthenticated) {
     return (
       <div className={darkMode ? 'dark' : ''}>
         {authView === 'login' && (
-          <Login 
+          <Login
             isDarkMode={darkMode}
-            onToggleTheme={() => setDarkMode(!darkMode)}
-            onLoginSuccess={handleLoginSuccess} 
-            onSwitchToRegister={() => setAuthView('register')} 
+            onToggleTheme={handleToggleTheme}
+            onLoginSuccess={handleLoginSuccess}
+            onSwitchToRegister={() => setAuthView('register')}
             onSwitchToForgot={() => setAuthView('forgot')}
           />
         )}
         {authView === 'register' && (
-          <Register 
+          <Register
             isDarkMode={darkMode}
-            onToggleTheme={() => setDarkMode(!darkMode)}
-            onRegisterSuccess={() => setAuthView('login')} 
-            onSwitchToLogin={() => setAuthView('login')} 
+            onToggleTheme={handleToggleTheme}
+            onRegisterSuccess={() => setAuthView('login')}
+            onSwitchToLogin={() => setAuthView('login')}
           />
         )}
         {authView === 'forgot' && (
-          <ForgotPassword 
+          <ForgotPassword
             isDarkMode={darkMode}
-            onToggleTheme={() => setDarkMode(!darkMode)}
-            onSwitchToLogin={() => setAuthView('login')} 
+            onToggleTheme={handleToggleTheme}
+            onSwitchToLogin={() => setAuthView('login')}
           />
         )}
       </div>
@@ -111,45 +221,107 @@ export default function App() {
 
   return (
     <div className={`app-container ${darkMode ? 'dark' : ''}`}>
-      <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
+      <Sidebar
+        currentView={currentView}
+        setCurrentView={setCurrentView}
+        isMobileOpen={isMobileMenuOpen}
+        onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
+        onLogout={requestLogout}
+      />
       <div className="main-wrapper">
-        <Header 
-          darkMode={darkMode} 
-          setDarkMode={setDarkMode} 
-          onLogout={handleLogout}
+        <Header
+          darkMode={darkMode}
+          setDarkMode={setDarkMode}
+          onLogout={requestLogout}
           currentUser={currentUser}
+          setCurrentView={setCurrentView}
+          exams={exams}
+          onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         />
-        <main className="content-body">
-          {currentView === 'dashboard' && (
-            <Dashboard 
-              exams={exams} 
-              setCurrentView={setCurrentView} 
-              currentUser={currentUser} 
-            />
-          )}
-          {currentView === 'materials' && (
-            <MaterialsView 
-              exams={exams} 
-              onAddMaterial={handleAddMaterial} 
-              onUpdateConfidence={handleUpdateConfidence} 
-            />
-          )}
-          {currentView === 'quiz' && (
-            <DiagnosticQuizView 
-              exams={exams} 
-              onCompleteQuiz={(updatedExams) => setExams(updatedExams)}
-              setCurrentView={setCurrentView}
-            />
-          )}
-          {currentView === 'calendar' && (
-            <StudyCalendarView 
-              studyTasks={studyTasks} 
-              onAddTask={handleAddTask} 
-              onDeleteTask={handleDeleteTask} 
-            />
-          )}
+        <main className="content-body" key={currentUserId || 'anon'}>
+          <Suspense fallback={<div style={{ padding: '1rem', opacity: 0.7 }}>Loading view...</div>}>
+            {currentView === 'dashboard' && (
+              <Dashboard
+                exams={exams}
+                setCurrentView={setCurrentView}
+                currentUser={currentUser}
+              />
+            )}
+            {(currentView === 'profiles' || currentView === 'exam-profiles') && (
+              <ExamProfiles
+                isDarkMode={darkMode}
+                exams={exams}
+                setCurrentView={setCurrentView}
+                currentUser={currentUser}
+              />
+            )}
+            {currentView === 'materials' && (
+              <MaterialsView
+                exams={exams}
+                onAddMaterial={handleAddMaterial}
+                onDeleteMaterial={handleDeleteMaterial}
+                onUpdateConfidence={handleUpdateConfidence}
+              />
+            )}
+            {currentView === 'quiz' && (
+              <DiagnosticQuizView
+                exams={exams}
+                onCompleteQuiz={handleCompleteQuiz}
+                setCurrentView={setCurrentView}
+              />
+            )}
+            {currentView === 'calendar' && (
+              <StudyCalendarView isDarkMode={darkMode} />
+            )}
+            {currentView === 'plan' && (
+              <PersonalizedPlan
+                exams={exams}
+                setCurrentView={setCurrentView}
+              />
+            )}
+            {currentView === 'profile' && (
+              <MyProfile
+                currentUser={currentUser}
+                exams={exams}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
+      {showLogoutConfirm && (
+        <div
+          className="logout-modal-backdrop"
+          onClick={() => setShowLogoutConfirm(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+        >
+          <div className="logout-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 id="logout-confirm-title" className="logout-modal-title">
+              Are you sure you want to logout?
+            </h3>
+            <p className="logout-modal-sub">
+              You will be signed out of your current ExamErp session.
+            </p>
+            <div className="logout-modal-actions">
+              <button
+                type="button"
+                className="logout-cancel-btn"
+                onClick={() => setShowLogoutConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="logout-confirm-btn"
+                onClick={handleLogout}
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
-  ); 
+  );
 }
