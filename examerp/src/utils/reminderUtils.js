@@ -1,9 +1,15 @@
 import { getItemConfidence } from './confidenceStore';
+import {
+  EXAM_PROFILES_STORAGE_KEY,
+  SCHEDULE_STORAGE_KEY,
+  dismissAllEndedExamNotices,
+  dismissEndedExamNotice,
+  formatTime12h,
+  readEndedExamNotices,
+} from './examProfileLifecycle';
 import { getUserStorageKey, readUserJson, writeUserJson } from './userStorage';
 
 const STUDY_BLOCKS_STORAGE_KEY = 'examerp_study_blocks_v1';
-const EXAM_PROFILES_STORAGE_KEY = 'examerp_exam_profiles_v1';
-const SCHEDULE_STORAGE_KEY = 'examerp_upcoming_assessment_v1';
 const BROWSER_ALERTS_KEY = 'examerp_browser_alerts_v1';
 const DISMISSED_REMINDERS_KEY = 'examerp_dismissed_reminders_v1';
 const SENT_BROWSER_ALERTS_KEY = 'examerp_sent_browser_alerts_v1';
@@ -62,8 +68,18 @@ export function getDismissedReminderIds() {
 export function dismissReminderIds(ids) {
   const scopedKey = getUserStorageKey(DISMISSED_REMINDERS_KEY);
   const current = new Set(getDismissedReminderIds());
-  (Array.isArray(ids) ? ids : []).forEach((id) => current.add(id));
+  const list = Array.isArray(ids) ? ids : [];
+  list.forEach((id) => {
+    current.add(id);
+    if (typeof id === 'string' && id.startsWith('exam-ended-')) {
+      dismissEndedExamNotice(id);
+    }
+  });
   writeJsonStorage(sessionStorage, scopedKey, Array.from(current));
+}
+
+export function dismissAllEndedInReminders() {
+  dismissAllEndedExamNotices();
 }
 
 export function buildAutomatedReminders(exams = [], now = new Date()) {
@@ -160,6 +176,20 @@ export function buildAutomatedReminders(exams = [], now = new Date()) {
       }
     }
   }
+
+  const endedNotices = readEndedExamNotices();
+  endedNotices.forEach((notice) => {
+    if (!notice?.id) return;
+    const typeLabel = notice.profileType === 'quiz' ? 'Quiz' : 'Exam';
+    const endedTimeStr = notice.endTime ? formatTime12h(notice.endTime) : '';
+    reminders.push({
+      id: notice.id,
+      urgency: 'urgent',
+      title: `${typeLabel} ended: ${notice.label}`,
+      detail: `Ended ${notice.examDate}${endedTimeStr ? ` at ${endedTimeStr}` : ''} • Automatically set to non-active`,
+      targetView: 'profiles',
+    });
+  });
 
   const list = Array.isArray(exams) ? exams : [];
   const lowConfidenceTopics = list.filter((ex) => {

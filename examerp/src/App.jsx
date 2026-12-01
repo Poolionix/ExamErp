@@ -15,6 +15,14 @@ import {
   getStoredUserId,
   migrateLegacyStorageForUser,
 } from './utils/userStorage';
+import {
+  EXAM_ENDED_EVENT,
+  EXAM_PROFILES_UPDATED_EVENT,
+  formatTime12h,
+  getActiveEndedExamNotices,
+  syncEndedExamProfiles,
+} from './utils/examProfileLifecycle';
+import { dismissReminderIds } from './utils/reminderUtils';
 import './App.css';
 
 const Dashboard = lazy(() => import('./components/Dashboard'));
@@ -56,6 +64,9 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(() => getSavedThemeMode());
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [endedNotices, setEndedNotices] = useState(() =>
+    readSavedAuthUser() ? getActiveEndedExamNotices() : []
+  );
 
   const [exams, setExams] = useState([]);
 
@@ -72,6 +83,45 @@ export default function App() {
   useEffect(() => {
     saveThemeMode(darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return undefined;
+    }
+
+    const syncNotices = () => {
+      syncEndedExamProfiles(new Date());
+      setEndedNotices(getActiveEndedExamNotices());
+    };
+
+    const handleEndedEvent = () => {
+      setEndedNotices(getActiveEndedExamNotices());
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncNotices();
+      }
+    };
+
+    const initTimer = setTimeout(syncNotices, 0);
+    const interval = setInterval(syncNotices, 2000);
+    window.addEventListener(EXAM_ENDED_EVENT, handleEndedEvent);
+    window.addEventListener(EXAM_PROFILES_UPDATED_EVENT, handleEndedEvent);
+    window.addEventListener('focus', syncNotices);
+    window.addEventListener('storage', syncNotices);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+      window.removeEventListener(EXAM_ENDED_EVENT, handleEndedEvent);
+      window.removeEventListener(EXAM_PROFILES_UPDATED_EVENT, handleEndedEvent);
+      window.removeEventListener('focus', syncNotices);
+      window.removeEventListener('storage', syncNotices);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isAuthenticated, currentUserId]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -164,6 +214,8 @@ export default function App() {
       void err;
     }
     migrateLegacyStorageForUser(rawUser);
+    syncEndedExamProfiles(new Date());
+    setEndedNotices(getActiveEndedExamNotices());
     setExams([]);
     setCurrentUser(rawUser);
     setCurrentView('dashboard');
@@ -178,6 +230,7 @@ export default function App() {
     }
     setShowLogoutConfirm(false);
     setIsMobileMenuOpen(false);
+    setEndedNotices([]);
     setCurrentUser(null);
     setExams([]);
     setCurrentView('dashboard');
@@ -238,6 +291,50 @@ export default function App() {
           exams={exams}
           onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         />
+        {endedNotices.length > 0 && (
+          <div className="exam-ended-banner-stack" role="status" aria-live="polite">
+            {endedNotices.map((notice) => (
+              <div key={notice.id} className="exam-ended-banner">
+                <div className="exam-ended-banner-main">
+                  <span className="exam-ended-pill">
+                    {notice.profileType === 'quiz' ? 'Quiz Ended' : 'Exam Ended'}
+                  </span>
+                  <div className="exam-ended-copy">
+                    <strong>{notice.label}</strong>
+                    <span>
+                      Ended {notice.examDate}
+                      {notice.endTime ? ` at ${formatTime12h(notice.endTime)}` : ''} &bull; Automatically set to non-active in Exam Profiles.
+                    </span>
+                  </div>
+                </div>
+                <div className="exam-ended-actions">
+                  <button
+                    type="button"
+                    className="exam-ended-view-btn"
+                    onClick={() => {
+                      dismissReminderIds([notice.id]);
+                      setEndedNotices(getActiveEndedExamNotices());
+                      setCurrentView('profiles');
+                    }}
+                  >
+                    Exam Profiles
+                  </button>
+                  <button
+                    type="button"
+                    className="exam-ended-dismiss-btn"
+                    aria-label="Dismiss notification"
+                    onClick={() => {
+                      dismissReminderIds([notice.id]);
+                      setEndedNotices(getActiveEndedExamNotices());
+                    }}
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <main className="content-body" key={currentUserId || 'anon'}>
           <Suspense fallback={<div style={{ padding: '1rem', opacity: 0.7 }}>Loading view...</div>}>
             {currentView === 'dashboard' && (

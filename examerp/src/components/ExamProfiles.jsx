@@ -13,13 +13,17 @@ import {
   extractAuthUserId,
   filterItemsByCurrentUser,
   readUserJson,
-  removeUserStorage,
   writeUserJson,
 } from '../utils/userStorage';
+import {
+  EXAM_PROFILES_STORAGE_KEY,
+  EXAM_PROFILES_UPDATED_EVENT,
+  clearNoticeForProfile,
+  hasProfileEnded,
+  syncEndedExamProfiles,
+  syncScheduleFromProfiles,
+} from '../utils/examProfileLifecycle';
 
-const EXAM_PROFILES_STORAGE_KEY = 'examerp_exam_profiles_v1';
-const SCHEDULE_STORAGE_KEY = 'examerp_upcoming_assessment_v1';
-const SCHEDULE_UPDATED_EVENT = 'examerp:schedule-updated';
 const TOPIC_CATEGORIES_STORAGE_KEY = 'examerp_topic_categories_v1';
 
 function readTopicCategoriesMap() {
@@ -102,52 +106,13 @@ function formatTimeDisplay(timeStr) {
   return `${hour12}:${m} ${period}`;
 }
 
-function syncScheduleFromProfiles(list) {
-  try {
-    const activeProfiles = (Array.isArray(list) ? list : []).filter(
-      (p) => p && p.isActive && p.examDate
-    );
-
-    if (activeProfiles.length > 0) {
-      const nearestActive = [...activeProfiles].sort((a, b) => {
-        const aKey = `${a.examDate || ''} ${a.startTime || '09:00'}`;
-        const bKey = `${b.examDate || ''} ${b.startTime || '09:00'}`;
-        return aKey.localeCompare(bKey);
-      })[0];
-
-      const code = String(nearestActive.courseCode || '').trim().toUpperCase();
-      const name = String(nearestActive.examName || '').trim();
-      const label =
-        code && name && !name.toUpperCase().startsWith(code)
-          ? `${code} — ${name}`
-          : name || code || 'Active Exam';
-
-      const start = nearestActive.startTime || '09:00';
-      const end = nearestActive.endTime || '10:00';
-
-      const mappedSchedule = {
-        subject: label,
-        type: normalizeProfileType(nearestActive.profileType),
-        date: nearestActive.examDate,
-        startTime: start,
-        endTime: end,
-        time: start,
-      };
-      writeUserJson(SCHEDULE_STORAGE_KEY, mappedSchedule);
-      window.dispatchEvent(new CustomEvent(SCHEDULE_UPDATED_EVENT, { detail: mappedSchedule }));
-    } else {
-      removeUserStorage(SCHEDULE_STORAGE_KEY);
-      window.dispatchEvent(new CustomEvent(SCHEDULE_UPDATED_EVENT, { detail: null }));
-    }
-  } catch (err) {
-    void err;
-  }
-}
-
 function writeProfilesToStorage(list) {
   try {
     writeUserJson(EXAM_PROFILES_STORAGE_KEY, list);
     syncScheduleFromProfiles(list);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(EXAM_PROFILES_UPDATED_EVENT, { detail: list }));
+    }
   } catch (err) {
     void err;
   }
@@ -316,14 +281,34 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
   useEffect(() => {
     const unsub = subscribeConfidenceUpdates(() => setConfidenceTick((t) => t + 1));
     const syncCategories = () => setCategoryMap(readTopicCategoriesMap());
+    const syncProfilesEvent = (event) => {
+      if (Array.isArray(event?.detail)) {
+        setProfiles(event.detail);
+      } else {
+        setProfiles(readProfilesFromStorage());
+      }
+    };
+    const checkExpiredNow = () => {
+      const res = syncEndedExamProfiles(new Date());
+      if (res.updated) {
+        setProfiles(res.profiles);
+      }
+    };
+
+    const interval = setInterval(checkExpiredNow, 2000);
     window.addEventListener('examerp:categories-updated', syncCategories);
+    window.addEventListener(EXAM_PROFILES_UPDATED_EVENT, syncProfilesEvent);
     window.addEventListener('storage', syncCategories);
     window.addEventListener('focus', syncCategories);
+    window.addEventListener('focus', checkExpiredNow);
     return () => {
+      clearInterval(interval);
       unsub();
       window.removeEventListener('examerp:categories-updated', syncCategories);
+      window.removeEventListener(EXAM_PROFILES_UPDATED_EVENT, syncProfilesEvent);
       window.removeEventListener('storage', syncCategories);
       window.removeEventListener('focus', syncCategories);
+      window.removeEventListener('focus', checkExpiredNow);
     };
   }, []);
 
@@ -341,15 +326,16 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
         );
 
         const formatted = filteredByUser.map((item) => mapBackendProfileToUi(item, localList));
-        setProfiles(formatted);
-        writeProfilesToStorage(formatted);
+        writeUserJson(EXAM_PROFILES_STORAGE_KEY, formatted);
+        const synced = syncEndedExamProfiles(new Date());
+        setProfiles(synced.profiles);
         setErrorMsg('');
       })
       .catch((err) => {
         if (cancelled) return;
         console.error('Error loading exam profiles from backend:', err);
-        const fallbackLocal = readProfilesFromStorage();
-        setProfiles(fallbackLocal);
+        const synced = syncEndedExamProfiles(new Date());
+        setProfiles(synced.profiles);
         setErrorMsg('Unable to reach backend API. Showing cached local profiles.');
       })
       .finally(() => {
@@ -410,6 +396,10 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
       setErrorMsg('End time must be later than start time.');
       return;
     }
+    if (setAsActive && hasProfileEnded({ examDate, endTime: endTime || '10:00' }, new Date())) {
+      setErrorMsg('Selected exam date and end time have already ended. Choose a future time or uncheck "Set as active".');
+      return;
+    }
 
     const combinedExamName =
       cleanCode && !cleanName.toUpperCase().startsWith(cleanCode)
@@ -456,6 +446,7 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
               }
             : p
         );
+        clearNoticeForProfile(existingProfile?.profileId ?? existingProfile?.id);
         setProfiles(updatedList);
         writeProfilesToStorage(updatedList);
       } else {
@@ -517,6 +508,22 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
   };
 
   const handleToggleActive = (id) => {
+    const target = profiles.find((p) => p.id === id);
+    if (target && !target.isActive && hasProfileEnded(target, new Date())) {
+      setEditingId(target.id);
+      setProfileType(normalizeProfileType(target.profileType));
+      setCourseCode(target.courseCode || '');
+      setExamName(target.examName || '');
+      setExamDate(target.examDate || getDefaultFutureDate());
+      setStartTime(target.startTime || '09:00');
+      setEndTime(target.endTime || '10:00');
+      setDescription(target.description || '');
+      setSetAsActive(true);
+      setErrorMsg('This schedule has already ended. Update the date or end time to reactivate it.');
+      setIsModalOpen(true);
+      return;
+    }
+
     setProfiles((prev) => {
       const next = prev.map((p) => (p.id === id ? { ...p, isActive: !p.isActive } : p));
       writeProfilesToStorage(next);
@@ -633,6 +640,14 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
           border-radius: 6px;
           background-color: #eef2ff;
           color: #4f46e5;
+        }
+        .eprof-ended-pill {
+          font-size: 0.7rem;
+          font-weight: 700;
+          padding: 3px 9px;
+          border-radius: 6px;
+          background-color: rgba(245, 158, 11, 0.14);
+          color: #b45309;
         }
         .eprof-card-title { margin: 8px 0 4px; font-size: 1.15rem; font-weight: 800; color: #0f172a; }
         .eprof-card-meta { font-size: 0.8rem; color: #64748b; }
@@ -844,6 +859,11 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
           background-color: rgba(99, 102, 241, 0.22);
           color: #c7d2fe;
         }
+        .eprof-wrapper.dark .eprof-ended-pill,
+        .app-container.dark .eprof-ended-pill {
+          background-color: rgba(245, 158, 11, 0.2);
+          color: #fcd34d;
+        }
         .eprof-wrapper.dark .eprof-ghost-btn,
         .app-container.dark .eprof-ghost-btn,
         .eprof-wrapper.dark .eprof-inactive-btn,
@@ -916,9 +936,10 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
                       <button
                         type="button"
                         className="eprof-inactive-btn"
+                        title={hasProfileEnded(profile) ? 'Click to update date/time and reactivate' : 'Set as active'}
                         onClick={() => handleToggleActive(profile.id)}
                       >
-                        Set as active
+                        {hasProfileEnded(profile) ? 'Non-active (Ended)' : 'Set as active'}
                       </button>
                     )}
 
@@ -926,6 +947,9 @@ export default function ExamProfiles({ isDarkMode, exams = [], setCurrentView, c
                       <span className={`eprof-type-pill ${isQuizCard ? 'quiz' : 'exam'}`}>
                         {isQuizCard ? 'Quiz' : 'Exam'}
                       </span>
+                      {hasProfileEnded(profile) && (
+                        <span className="eprof-ended-pill">Ended</span>
+                      )}
                       {profile.courseCode && (
                         <span className="eprof-code-pill">{profile.courseCode}</span>
                       )}

@@ -33,6 +33,8 @@ export default function Header({
 
     window.addEventListener('examerp:study-blocks-updated', bump);
     window.addEventListener('examerp:schedule-updated', bump);
+    window.addEventListener('examerp:exam-profiles-updated', bump);
+    window.addEventListener('examerp:exam-ended', bump);
     window.addEventListener('storage', bump);
     window.addEventListener('focus', bump);
 
@@ -41,6 +43,8 @@ export default function Header({
       unsubConfidence();
       window.removeEventListener('examerp:study-blocks-updated', bump);
       window.removeEventListener('examerp:schedule-updated', bump);
+      window.removeEventListener('examerp:exam-profiles-updated', bump);
+      window.removeEventListener('examerp:exam-ended', bump);
       window.removeEventListener('storage', bump);
       window.removeEventListener('focus', bump);
     };

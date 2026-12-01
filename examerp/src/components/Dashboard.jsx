@@ -7,11 +7,16 @@ import {
   removeUserStorage,
   writeUserJson,
 } from '../utils/userStorage';
+import {
+  EXAM_PROFILES_STORAGE_KEY,
+  EXAM_PROFILES_UPDATED_EVENT,
+  SCHEDULE_STORAGE_KEY,
+  SCHEDULE_UPDATED_EVENT,
+  mapActiveProfileToSchedule,
+  syncEndedExamProfiles,
+} from '../utils/examProfileLifecycle';
 import './Dashboard.css';
 
-const SCHEDULE_STORAGE_KEY = 'examerp_upcoming_assessment_v1';
-const EXAM_PROFILES_STORAGE_KEY = 'examerp_exam_profiles_v1';
-const SCHEDULE_UPDATED_EVENT = 'examerp:schedule-updated';
 const STUDY_BLOCKS_STORAGE_KEY = 'examerp_study_blocks_v1';
 const BLOCKS_UPDATED_EVENT = 'examerp:study-blocks-updated';
 const TOPIC_PRIORITIES_STORAGE_KEY = 'examerp_topic_priorities_v1';
@@ -72,11 +77,6 @@ function SparkleIcon({ size = 14 }) {
   );
 }
 
-function readExamProfilesFromStorage() {
-  const parsed = readUserJson(EXAM_PROFILES_STORAGE_KEY, []);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
 function readSavedPrioritiesMap() {
   const parsed = readUserJson(TOPIC_PRIORITIES_STORAGE_KEY, {});
   return parsed && typeof parsed === 'object' ? parsed : {};
@@ -87,42 +87,9 @@ function readSavedCategoriesMap() {
   return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
-function mapActiveProfileToSchedule(profiles) {
-  if (!Array.isArray(profiles) || profiles.length === 0) return null;
-  const activeProfiles = profiles.filter((p) => p && p.isActive && p.examDate);
-  if (activeProfiles.length === 0) return null;
-
-  const nearestActive = [...activeProfiles].sort((a, b) => {
-    const aKey = `${a.examDate || ''} ${a.startTime || '09:00'}`;
-    const bKey = `${b.examDate || ''} ${b.startTime || '09:00'}`;
-    return aKey.localeCompare(bKey);
-  })[0];
-
-  if (!nearestActive || !nearestActive.examDate) return null;
-
-  const code = (nearestActive.courseCode || '').trim().toUpperCase();
-  const name = (nearestActive.examName || '').trim();
-  const label =
-    code && name && !name.toUpperCase().startsWith(code)
-      ? `${code} — ${name}`
-      : name || code || 'Active Exam';
-
-  const start = nearestActive.startTime || '09:00';
-  const end = nearestActive.endTime || '10:00';
-
-  return {
-    subject: label,
-    type: nearestActive.profileType === 'quiz' ? 'quiz' : 'exam',
-    date: nearestActive.examDate,
-    startTime: start,
-    endTime: end,
-    time: start,
-  };
-}
-
 function readSavedSchedule() {
-  const profiles = readExamProfilesFromStorage();
-  const fromProfiles = mapActiveProfileToSchedule(profiles);
+  const synced = syncEndedExamProfiles(new Date());
+  const fromProfiles = mapActiveProfileToSchedule(synced.profiles);
   if (fromProfiles) return fromProfiles;
 
   return readUserJson(SCHEDULE_STORAGE_KEY, null);
@@ -248,7 +215,15 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [confidenceTick, setConfidenceTick] = useState(0);
 
   useEffect(() => {
-    const syncClock = () => setNow(new Date());
+    const syncClock = () => {
+      const currentNow = new Date();
+      setNow(currentNow);
+      const res = syncEndedExamProfiles(currentNow);
+      if (res.updated || res.newlyEnded.length > 0) {
+        const mapped = mapActiveProfileToSchedule(res.profiles);
+        setScheduledItem(mapped);
+      }
+    };
     const interval = setInterval(syncClock, 1000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -267,7 +242,8 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
 
   useEffect(() => {
     const syncFromProfiles = () => {
-      const profiles = readExamProfilesFromStorage();
+      const res = syncEndedExamProfiles(new Date());
+      const profiles = res.profiles;
       const mapped = mapActiveProfileToSchedule(profiles);
       if (mapped) {
         setScheduledItem(mapped);
@@ -339,6 +315,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
 
     window.addEventListener(BLOCKS_UPDATED_EVENT, handleBlocksCustom);
     window.addEventListener(SCHEDULE_UPDATED_EVENT, handleScheduleCustom);
+    window.addEventListener(EXAM_PROFILES_UPDATED_EVENT, syncFromProfiles);
     window.addEventListener(PRIORITIES_UPDATED_EVENT, handlePrioritiesCustom);
     window.addEventListener('examerp:categories-updated', handleCategoriesCustom);
     window.addEventListener('storage', handleStorage);
@@ -348,6 +325,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
       unsubscribe();
       window.removeEventListener(BLOCKS_UPDATED_EVENT, handleBlocksCustom);
       window.removeEventListener(SCHEDULE_UPDATED_EVENT, handleScheduleCustom);
+      window.removeEventListener(EXAM_PROFILES_UPDATED_EVENT, syncFromProfiles);
       window.removeEventListener(PRIORITIES_UPDATED_EVENT, handlePrioritiesCustom);
       window.removeEventListener('examerp:categories-updated', handleCategoriesCustom);
       window.removeEventListener('storage', handleStorage);

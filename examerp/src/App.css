@@ -305,3 +305,146 @@
 .app-container.dark .logout-cancel-btn:hover {
   background: #1e293b;
 }
+
+.exam-ended-banner-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0.75rem 2.5rem 0;
+  box-sizing: border-box;
+}
+
+.exam-ended-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.12);
+}
+
+.exam-ended-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.exam-ended-pill {
+  flex-shrink: 0;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.exam-ended-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.exam-ended-copy strong {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.exam-ended-copy span {
+  font-size: 0.8rem;
+  color: #92400e;
+}
+
+.exam-ended-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.exam-ended-view-btn {
+  padding: 0.4rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #d97706;
+  background: #ffffff;
+  color: #b45309;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.exam-ended-view-btn:hover {
+  background: #fef3c7;
+}
+
+.exam-ended-dismiss-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #92400e;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exam-ended-dismiss-btn:hover {
+  background: rgba(217, 119, 6, 0.14);
+}
+
+.app-container.dark .exam-ended-banner {
+  background: rgba(180, 83, 9, 0.22);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.app-container.dark .exam-ended-copy strong {
+  color: #f8fafc;
+}
+
+.app-container.dark .exam-ended-copy span {
+  color: #fde68a;
+}
+
+.app-container.dark .exam-ended-view-btn {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fcd34d;
+}
+
+.app-container.dark .exam-ended-view-btn:hover {
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.app-container.dark .exam-ended-dismiss-btn {
+  color: #fde68a;
+}
+
+@media (max-width: 900px) {
+  .exam-ended-banner-stack {
+    padding: 0.75rem 1rem 0;
+  }
+
+  .exam-ended-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .exam-ended-actions {
+    justify-content: flex-end;
+  }
+}
