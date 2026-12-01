@@ -1,18 +1,17 @@
-
-
-.dashboard-content {
-  padding: 2.5rem;
+.dashboard-content,
+.dashboard-view {
+  padding: 0;
   box-sizing: border-box;
   flex: 1;
-  overflow-y: auto;
+  width: 100%;
+  max-width: 100%;
   font-family: inherit;
   display: flex;
   flex-direction: column;
-  gap: 2rem;
-  background-color: var(--bg-main, #f8fafc);
+  gap: 1.75rem;
+  background-color: transparent;
   color: var(--text-main, #0f172a);
 }
-
 
 :root {
   --bg-main: #f8fafc;
@@ -23,21 +22,28 @@
   --card-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
 }
 
+.app-container.dark .dashboard-content,
+.app-container.dark .dashboard-view,
 .dark-mode .dashboard-content,
+.dark-mode .dashboard-view,
 [data-theme="dark"] .dashboard-content,
-body.dark .dashboard-content {
-  --bg-main: #0b0f19;
+[data-theme="dark"] .dashboard-view,
+body.dark .dashboard-content,
+body.dark .dashboard-view {
+  --bg-main: #0f172a;
   --bg-card: #131826;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
-  --border-color: rgba(255, 255, 255, 0.08);
+  --border-color: rgba(255, 255, 255, 0.1);
   --card-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
 }
 
 .dash-top-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
 }
 
 .dash-greeting-box .dash-date {
@@ -53,6 +59,7 @@ body.dark .dashboard-content {
   font-weight: 800;
   color: var(--text-main);
   margin: 0 0 0.3rem 0;
+  line-height: 1.2;
 }
 
 .dash-greeting-box p {
@@ -75,12 +82,13 @@ body.dark .dashboard-content {
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
   transition: background-color 0.2s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dash-study-plan-btn:hover {
   background-color: #4338ca;
 }
-
 
 .dash-next-exam-banner {
   background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
@@ -90,7 +98,10 @@ body.dark .dashboard-content {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 1.5rem;
   box-shadow: 0 10px 25px rgba(30, 27, 75, 0.2);
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .dash-next-exam-tag {
@@ -123,6 +134,7 @@ body.dark .dashboard-content {
 .dash-countdown-group {
   display: flex;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .dash-countdown-box {
@@ -148,11 +160,11 @@ body.dark .dashboard-content {
   letter-spacing: 0.05em;
 }
 
-/* Middle Grid */
 .dash-middle-grid {
   display: grid;
   grid-template-columns: 1.3fr 1fr;
   gap: 1.5rem;
+  width: 100%;
 }
 
 .dash-card {
@@ -162,6 +174,7 @@ body.dark .dashboard-content {
   padding: 1.75rem;
   box-shadow: var(--card-shadow);
   box-sizing: border-box;
+  min-width: 0;
 }
 
 .overall-readiness-card {
@@ -245,11 +258,13 @@ body.dark .dashboard-content {
 .dash-hp-left-bar {
   width: 6px;
   background-color: #f59e0b;
+  flex-shrink: 0;
 }
 
 .dash-hp-content {
   padding: 1.75rem;
   flex: 1;
+  min-width: 0;
 }
 
 .dash-hp-tag {
@@ -294,12 +309,12 @@ body.dark .dashboard-content {
   text-decoration: underline;
 }
 
-/* Course Readiness Section */
 .dash-section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
+  gap: 12px;
 }
 
 .dash-section-header h3 {
@@ -314,6 +329,7 @@ body.dark .dashboard-content {
   font-weight: 600;
   color: #4f46e5;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .dash-section-header a:hover {
@@ -324,6 +340,7 @@ body.dark .dashboard-content {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 1.5rem;
+  width: 100%;
 }
 
 .course-card {
@@ -373,6 +390,7 @@ body.dark .dashboard-content {
   font-weight: 700;
   color: var(--text-main);
   margin: 0;
+  word-break: break-word;
 }
 
 .course-progress-info {
@@ -386,4 +404,76 @@ body.dark .dashboard-content {
 .course-percent {
   font-weight: 700;
   color: var(--text-main);
+}
+
+@media (max-width: 900px) {
+
+  .dashboard-content,
+  .dashboard-view {
+    padding: 1.25rem 1rem 2rem 1rem;
+    gap: 1.25rem;
+  }
+
+  .dash-middle-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-courses-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .dash-top-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dash-study-plan-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .dash-next-exam-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 1.35rem 1.25rem;
+    border-radius: 16px;
+  }
+
+  .dash-countdown-group {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dash-countdown-box {
+    flex: 1;
+    min-width: 0;
+    padding: 0.65rem 0.5rem;
+  }
+
+  .dash-courses-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .dash-card,
+  .dash-hp-content {
+    padding: 1.25rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .dash-greeting-box h1 {
+    font-size: 1.5rem;
+  }
+
+  .dash-next-exam-info h2 {
+    font-size: 1.25rem;
+  }
+
+  .dash-readiness-percent {
+    font-size: 1.45rem;
+  }
 }
