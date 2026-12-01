@@ -1,31 +1,133 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { registerUser } from '../services/api';
 import './Register.css';
+
+const UPPER_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const LOWER_CHARS = 'abcdefghijkmnopqrstuvwxyz';
+const DIGIT_CHARS = '23456789';
+const SYMBOL_CHARS = '!@#$%^&*_-+=';
+const ALL_PASSWORD_CHARS = UPPER_CHARS + LOWER_CHARS + DIGIT_CHARS + SYMBOL_CHARS;
+
+function randomIndex(max) {
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+    const arr = new Uint32Array(1);
+    window.crypto.getRandomValues(arr);
+    return arr[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function generateStrongPassword(length = 14) {
+  const required = [
+    UPPER_CHARS[randomIndex(UPPER_CHARS.length)],
+    LOWER_CHARS[randomIndex(LOWER_CHARS.length)],
+    DIGIT_CHARS[randomIndex(DIGIT_CHARS.length)],
+    SYMBOL_CHARS[randomIndex(SYMBOL_CHARS.length)],
+  ];
+  const chars = [...required];
+  while (chars.length < length) {
+    chars.push(ALL_PASSWORD_CHARS[randomIndex(ALL_PASSWORD_CHARS.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+function evaluatePasswordStrength(pwd) {
+  if (!pwd) {
+    return null;
+  }
+  let score = 0;
+  if (pwd.length >= 8) score += 1;
+  if (pwd.length >= 12) score += 1;
+  if (/[a-z]/.test(pwd) && /[A-Z]/.test(pwd)) score += 1;
+  if (/\d/.test(pwd)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pwd)) score += 1;
+
+  if (pwd.length < 8 || score <= 2) {
+    return { label: 'Weak', tone: 'weak', percent: 30 };
+  }
+  if (score === 3) {
+    return { label: 'Fair', tone: 'fair', percent: 55 };
+  }
+  if (score === 4) {
+    return { label: 'Good', tone: 'good', percent: 80 };
+  }
+  return { label: 'Strong', tone: 'strong', percent: 100 };
+}
 
 export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess, onSwitchToLogin }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordMode, setPasswordMode] = useState('custom');
   const [showPassword, setShowPassword] = useState(false);
+  const [copiedPassword, setCopiedPassword] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const strength = evaluatePasswordStrength(password);
+
+  const handlePasswordModeChange = (mode) => {
+    setPasswordMode(mode);
+    setCopiedPassword(false);
+    if (mode === 'auto') {
+      const strongPwd = generateStrongPassword(14);
+      setPassword(strongPwd);
+      setShowPassword(true);
+    } else {
+      setPassword('');
+      setShowPassword(false);
+    }
+  };
+
+  const handleRegeneratePassword = () => {
+    const strongPwd = generateStrongPassword(14);
+    setPassword(strongPwd);
+    setShowPassword(true);
+    setCopiedPassword(false);
+  };
+
+  const handleCopyPassword = async () => {
+    if (!password || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(password);
+      setCopiedPassword(true);
+      setTimeout(() => setCopiedPassword(false), 2000);
+    } catch (err) {
+      void err;
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
     if (!agreed) {
       alert('Please agree to the terms and privacy policy.');
       return;
     }
+
+    const cleanFullName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
 
     setError('');
     setLoading(true);
 
     try {
       const userData = await registerUser({
-        fullName,
-        username: email,
-        email,
+        fullName: cleanFullName,
+        username: cleanEmail,
+        email: cleanEmail,
         password,
         role: "STUDENT"
       });
@@ -35,7 +137,7 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
         onRegisterSuccess(userData);
       }
     } catch (err) {
-      setError('Registration failed. The email might already be in use.');
+      setError(err?.message || 'An account with this email already exists.');
     } finally {
       setLoading(false);
     }
@@ -45,7 +147,14 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
     <div className={`auth-container ${isDarkMode ? 'dark-theme' : ''}`}>
       <div className="auth-left-panel">
         <div className="auth-brand-header">
-          <div className="auth-logo-box">E</div>
+          <div className="auth-logo-box">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 3v18h18" />
+              <path d="M18 17V9" />
+              <path d="M13 17V5" />
+              <path d="M8 17v-3" />
+            </svg>
+          </div>
           <div className="auth-brand-text">
             <span className="auth-brand-title">ExamErp</span>
             <span className="auth-brand-subtitle">STUDENT WORKSPACE</span>
@@ -123,15 +232,7 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
             <button className="auth-tab-btn active" type="button">Create account</button>
           </div>
 
-          <button className="auth-google-btn" type="button">
-            <span className="google-icon">G</span> Continue with Google
-          </button>
-
-          <div className="auth-divider">
-            <span>OR CONTINUE WITH EMAIL</span>
-          </div>
-
-          {error && <div style={{ color: '#ef4444', fontSize: '14px', marginBottom: '12px', textAlign: 'center' }}>{error}</div>}
+          {error && <div className="auth-error-banner" role="alert">{error}</div>}
 
           <form onSubmit={handleSubmit} className="auth-form">
             <div className="auth-input-group">
@@ -156,18 +257,40 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
             </div>
 
             <div className="auth-input-group">
-              <label>Password</label>
+              <div className="pw-label-row">
+                <label>Password</label>
+              </div>
+              <div className="pw-mode-toggle" role="group" aria-label="Password creation mode">
+                <button
+                  type="button"
+                  className={`pw-mode-btn ${passwordMode === 'custom' ? 'active' : ''}`}
+                  onClick={() => handlePasswordModeChange('custom')}
+                >
+                  Choose my own
+                </button>
+                <button
+                  type="button"
+                  className={`pw-mode-btn ${passwordMode === 'auto' ? 'active' : ''}`}
+                  onClick={() => handlePasswordModeChange('auto')}
+                >
+                  Auto-generate strong
+                </button>
+              </div>
               <div className="password-input-wrapper">
-                <input 
-                  type={showPassword ? "text" : "password"} 
-                  placeholder="At least 8 characters" 
+                <input
+                  type={showPassword ? "text" : "password"}
+                  placeholder={passwordMode === 'auto' ? "Strong password generated" : "At least 8 characters"}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required 
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setCopiedPassword(false);
+                  }}
+                  autoComplete="new-password"
+                  required
                 />
-                <button 
-                  type="button" 
-                  className="eye-btn" 
+                <button
+                  type="button"
+                  className="eye-btn"
                   title="Toggle password visibility"
                   onClick={() => setShowPassword(!showPassword)}
                 >
@@ -186,6 +309,30 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
                   )}
                 </button>
               </div>
+              {passwordMode === 'auto' && (
+                <div className="pw-auto-actions">
+                  <span className="pw-auto-badge">Strong password ready</span>
+                  <div className="pw-auto-btns">
+                    <button type="button" className="pw-mini-btn" onClick={handleRegeneratePassword}>
+                      Regenerate
+                    </button>
+                    <button type="button" className="pw-mini-btn" onClick={handleCopyPassword}>
+                      {copiedPassword ? 'Copied!' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {strength && (
+                <div className="pw-strength-row">
+                  <div className="pw-strength-track">
+                    <div
+                      className={`pw-strength-fill ${strength.tone}`}
+                      style={{ width: `${strength.percent}%` }}
+                    />
+                  </div>
+                  <span className={`pw-strength-label ${strength.tone}`}>{strength.label}</span>
+                </div>
+              )}
               <span className="auth-input-hint">Use 8+ characters with a number and a symbol.</span>
             </div>
 
