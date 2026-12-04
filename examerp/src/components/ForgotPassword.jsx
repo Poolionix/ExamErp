@@ -84,7 +84,7 @@ export default function ForgotPassword({ isDarkMode, onToggleTheme, onSwitchToLo
   };
 
   return (
-    <div className={`auth-container ${isDarkMode ? 'dark-theme' : ''}`}>
+    <div className={`auth-container auth-single-panel ${isDarkMode ? 'dark-theme' : ''}`}>
       <div className="auth-right-panel" style={{ width: '100%', maxWidth: '100%', margin: '0 auto' }}>
         <button 
           className="auth-theme-toggle" 
