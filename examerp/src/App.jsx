@@ -227,18 +227,19 @@ export default function App() {
     if (Number.isFinite(score) && Number.isFinite(total) && total > 0 && currentUser?.id) {
       const topicObj = result.topic || {};
       const topicTitle = topicObj.name || topicObj.fileName || topicObj.title || 'Diagnostic Quiz';
-      const code = String(topicObj.code || topicObj.courseCode || '').trim().toUpperCase();
+      const categoryMap = readUserJson('examerp_topic_categories_v1', {});
+      const matId = topicObj.materialId ?? (typeof topicObj.id === 'number' ? topicObj.id : null);
+      const mappedCode = matId != null ? String(categoryMap?.[String(matId)] || '').trim().toUpperCase() : '';
+      const rawCode = String(topicObj.code || topicObj.courseCode || '').trim().toUpperCase();
+      const code = mappedCode || (rawCode && rawCode !== 'FILE' ? rawCode : '');
+
       const rawProfiles = readUserJson('examerp_exam_profiles_v1', []);
       const profiles = Array.isArray(rawProfiles) ? rawProfiles : [];
-      const matchedProfile =
-        profiles.find((p) => code && String(p?.courseCode || '').trim().toUpperCase() === code) ||
-        profiles.find((p) => p?.isActive) ||
-        profiles[0] ||
-        null;
+      const matchedProfile = code
+        ? profiles.find((p) => String(p?.courseCode || '').trim().toUpperCase() === code) || null
+        : null;
 
-      const examProfileLabel = matchedProfile
-        ? [matchedProfile.courseCode, matchedProfile.examName].filter(Boolean).join(' — ')
-        : (code && code !== 'FILE' ? code : '');
+      const examProfileLabel = code || '';
 
       recordQuizAttempt(
         {

@@ -2088,11 +2088,25 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
             {filteredQuizHistory.slice(0, 10).map((item) => {
               const isGemini = item.source === 'GEMINI';
               const tone = resolveScoreTone(Number(item.percentage) || 0);
+              const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
+              const matKey = item.materialId != null ? String(item.materialId) : '';
+              const hasMappedCategory = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey);
+              const rawLabel = String(item.examProfileLabel || '').trim();
+              const cleanedLabel = rawLabel
+                .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
+                .split(/\s*[—-]\s*/)[0]
+                .trim();
+              const resolvedCategory = hasMappedCategory
+                ? String(categoryMap[matKey] || '').trim().toUpperCase()
+                : cleanedLabel;
+              const displayTitle = resolvedCategory
+                ? `${resolvedCategory} — ${item.topicTitle}`
+                : item.topicTitle;
               return (
                 <div key={item.attemptId} className="dash-history-row">
                   <div className="dash-history-main">
                     <div className="dash-history-title">
-                      {item.examProfileLabel ? `${item.examProfileLabel} — ${item.topicTitle}` : item.topicTitle}
+                      {displayTitle}
                     </div>
                     <div className="dash-history-meta">
                       {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
