@@ -164,6 +164,8 @@ public class StudyMaterialService {
 
     public void deleteMaterial(Long id) {
         StudyMaterial existing = getMaterialById(id);
+        Long linkedTopicId = existing != null ? existing.getTopicId() : null;
+
         if (existing != null && existing.getStoredFilePath() != null && !existing.getStoredFilePath().isBlank()) {
             try {
                 Files.deleteIfExists(Paths.get(existing.getStoredFilePath()));
@@ -172,6 +174,14 @@ public class StudyMaterialService {
             }
         }
         studyMaterialRepository.deleteById(id);
+
+        if (linkedTopicId != null) {
+            boolean stillReferenced = studyMaterialRepository.findAll().stream()
+                    .anyMatch((m) -> linkedTopicId.equals(m.getTopicId()));
+            if (!stillReferenced) {
+                topicRepository.deleteById(linkedTopicId);
+            }
+        }
     }
 
     private void voidIgnore(Exception ignored) {

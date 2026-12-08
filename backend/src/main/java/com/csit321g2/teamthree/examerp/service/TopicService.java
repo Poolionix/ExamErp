@@ -71,6 +71,15 @@ public class TopicService {
         }
 
         Topic saved = matchedExisting != null ? matchedExisting : topicRepository.save(topic);
+        if (matchedExisting != null && !topic.isCompleted()) {
+            Long checkTid = matchedExisting.getTopicId();
+            boolean hasAnyMaterial = studyMaterialRepository.findAll().stream()
+                    .anyMatch((m) -> checkTid != null && checkTid.equals(m.getTopicId()));
+            if (!hasAnyMaterial && matchedExisting.isCompleted()) {
+                matchedExisting.setCompleted(false);
+                saved = topicRepository.save(matchedExisting);
+            }
+        }
         if (requestedMaterialId != null && saved.getTopicId() != null) {
             studyMaterialRepository.findById(requestedMaterialId).ifPresent((mat) -> {
                 if (mat.getTopicId() == null) {
