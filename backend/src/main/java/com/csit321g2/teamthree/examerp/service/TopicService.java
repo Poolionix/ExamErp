@@ -80,10 +80,11 @@ public class TopicService {
                 saved = topicRepository.save(matchedExisting);
             }
         }
-        if (requestedMaterialId != null && saved.getTopicId() != null) {
+        final Long resolvedTopicId = saved.getTopicId();
+        if (requestedMaterialId != null && resolvedTopicId != null) {
             studyMaterialRepository.findById(requestedMaterialId).ifPresent((mat) -> {
                 if (mat.getTopicId() == null) {
-                    mat.setTopicId(saved.getTopicId());
+                    mat.setTopicId(resolvedTopicId);
                     studyMaterialRepository.save(mat);
                 }
             });
