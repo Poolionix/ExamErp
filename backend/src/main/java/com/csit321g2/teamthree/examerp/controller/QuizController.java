@@ -122,7 +122,7 @@ public class QuizController {
 
         try {
             QuizGenerationResult result = quizGeneratorService.generateQuizResult(text, safeCount, difficulty);
-            validQuestions = extractValidQuestions(result.quizJson());
+            validQuestions = extractValidQuestions(result.quizJson(), safeCount);
             usedFallback = result.fallback();
         } catch (IllegalArgumentException | IllegalStateException ex) {
             log.warn("Quiz service generation failed, falling back to local questions: {}", ex.getMessage());
@@ -132,8 +132,20 @@ public class QuizController {
 
         if (validQuestions.isEmpty()) {
             JsonNode fallbackJson = quizGeneratorService.generateLocalFallbackQuiz(text, safeCount);
-            validQuestions = extractValidQuestions(fallbackJson);
+            validQuestions = extractValidQuestions(fallbackJson, safeCount);
             usedFallback = true;
+        } else if (validQuestions.size() < safeCount) {
+            JsonNode extraJson = quizGeneratorService.generateLocalFallbackQuiz(text, safeCount);
+            ArrayNode extraQuestions = extractValidQuestions(extraJson, safeCount);
+            int nextId = validQuestions.size() + 1;
+            for (JsonNode extraItem : extraQuestions) {
+                if (validQuestions.size() >= safeCount) {
+                    break;
+                }
+                ObjectNode copy = extraItem.deepCopy();
+                copy.put("id", nextId++);
+                validQuestions.add(copy);
+            }
         }
 
         String source = usedFallback ? "fallback" : "gemini";
@@ -184,7 +196,7 @@ public class QuizController {
         }
     }
 
-    private ArrayNode extractValidQuestions(JsonNode node) {
+    private ArrayNode extractValidQuestions(JsonNode node, int maxCount) {
         ArrayNode result = objectMapper.createArrayNode();
         if (node == null || !node.has("questions") || !node.path("questions").isArray()) {
             return result;
@@ -192,9 +204,12 @@ public class QuizController {
 
         int idx = 1;
         for (JsonNode qNode : node.path("questions")) {
+            if (result.size() >= maxCount) {
+                break;
+            }
             String qText = qNode.path("question").asText("").trim();
-            String answer = qNode.path("answer").asText("").trim();
-            if (qText.isEmpty() || answer.isEmpty()) {
+            String rawAnswer = qNode.path("answer").asText("").trim();
+            if (qText.isEmpty() || rawAnswer.isEmpty()) {
                 continue;
             }
 
@@ -202,12 +217,17 @@ public class QuizController {
             if (qNode.has("options") && qNode.path("options").isArray()) {
                 for (JsonNode optNode : qNode.path("options")) {
                     String optVal = optNode.asText("").trim();
-                    if (!optVal.isEmpty() && !optionValues.contains(optVal)) {
+                    if (!optVal.isEmpty() && !containsIgnoreCase(optionValues, optVal)) {
                         optionValues.add(optVal);
                     }
                 }
             }
             if (optionValues.size() < 2) {
+                continue;
+            }
+
+            String resolvedAnswer = resolveMatchingOption(rawAnswer, optionValues);
+            if (resolvedAnswer == null) {
                 continue;
             }
 
@@ -218,15 +238,54 @@ public class QuizController {
             }
 
             ObjectNode item = objectMapper.createObjectNode();
-            item.put("id", qNode.path("id").asInt(idx));
+            item.put("id", idx);
             item.put("question", qText);
             item.set("options", optsNode);
-            item.put("answer", answer);
+            item.put("answer", resolvedAnswer);
             item.put("explanation", qNode.path("explanation").asText(""));
             item.put("sourceQuote", qNode.path("sourceQuote").asText(""));
             result.add(item);
             idx++;
         }
         return result;
+    }
+
+    private boolean containsIgnoreCase(List<String> items, String candidate) {
+        for (String item : items) {
+            if (item.equalsIgnoreCase(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String resolveMatchingOption(String rawAnswer, List<String> optionValues) {
+        String cleanAnswer = rawAnswer.trim();
+        for (String opt : optionValues) {
+            if (opt.equalsIgnoreCase(cleanAnswer)) {
+                return opt;
+            }
+        }
+
+        String strippedAnswer = cleanAnswer.replaceFirst("^(?i)(option\\s+)?[A-F][\\).:\\-\\s]+", "").trim();
+        if (!strippedAnswer.isEmpty()) {
+            for (String opt : optionValues) {
+                String strippedOpt = opt.replaceFirst("^(?i)(option\\s+)?[A-F][\\).:\\-\\s]+", "").trim();
+                if (opt.equalsIgnoreCase(strippedAnswer) || strippedOpt.equalsIgnoreCase(strippedAnswer)) {
+                    return opt;
+                }
+            }
+        }
+
+        String upper = cleanAnswer.toUpperCase();
+        String letterOnly = upper.replaceFirst("^(OPTION\\s+)?([A-F])[\\).:\\-]?$", "$2");
+        if (letterOnly.length() == 1) {
+            int letterIndex = letterOnly.charAt(0) - 'A';
+            if (letterIndex >= 0 && letterIndex < optionValues.size()) {
+                return optionValues.get(letterIndex);
+            }
+        }
+
+        return null;
     }
 }

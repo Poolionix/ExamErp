@@ -410,6 +410,12 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
             <p className="quiz-subtitle">Set your preferred item count and difficulty level for {selectedTopic?.code || selectedTopic?.courseCode || 'this material'}.</p>
           </div>
 
+          {quizError && (
+            <div className="quiz-warning-banner">
+              {quizError}
+            </div>
+          )}
+
           <form className="quiz-setup-form" onSubmit={handleStartQuiz}>
             <div className="quiz-input-box">
               <label className="quiz-input-label">Number of Items</label>
@@ -560,6 +566,9 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   }
 
   const currentQ = questions[currentQuestionIndex];
+  if (!currentQ) {
+    return null;
+  }
   const currentCorrect = isAnswerCorrect(selectedOption, currentQ?.answer);
 
   return (

@@ -37,7 +37,7 @@ public class QuizGeneratorService {
     public record QuizGenerationResult(JsonNode quizJson, boolean fallback) {}
 
     private static final Logger log = LoggerFactory.getLogger(QuizGeneratorService.class);
-    private static final int MAX_TEXT_LENGTH = 12000;
+    private static final int MAX_TEXT_LENGTH = 8000;
     private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9'-]{3,}");
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private static final Pattern SENTENCE_SPLIT_PATTERN = Pattern.compile("(?<=[.!?])\\s+");
@@ -46,9 +46,10 @@ public class QuizGeneratorService {
 
     private static final List<String> DEFAULT_FREE_MODELS = List.of(
             "gemini-3.5-flash-lite",
-            "gemini-3.6-flash",
-            "gemini-3.8-flash",
-            "gemini-3.1-flash-lite"
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.6-flash"
     );
 
     private static final Set<String> STOP_WORDS = Set.of(
@@ -79,8 +80,8 @@ public class QuizGeneratorService {
 
     public QuizGeneratorService() {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(8));
-        requestFactory.setReadTimeout(Duration.ofSeconds(25));
+        requestFactory.setConnectTimeout(Duration.ofSeconds(5));
+        requestFactory.setReadTimeout(Duration.ofSeconds(20));
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .build();
@@ -113,16 +114,13 @@ public class QuizGeneratorService {
         }
 
         try {
-            String jsonText = callGeminiWithRetry(cleanText, safeCount, safeDifficulty);
-            JsonNode parsed = parseGeminiJson(jsonText);
+            JsonNode parsed = callGeminiWithRetry(cleanText, safeCount, safeDifficulty);
             JsonNode questionsNode = parsed.path("questions");
             if (questionsNode.isArray() && !questionsNode.isEmpty()) {
                 return new QuizGenerationResult(parsed, false);
             }
         } catch (RestClientException | IllegalStateException ex) {
             log.warn("Gemini API unavailable or returned invalid response, falling back to local quiz: {}", ex.getMessage());
-        } catch (JsonProcessingException ex) {
-            log.warn("Failed to parse Gemini quiz response, falling back to local quiz: {}", ex.getMessage());
         }
 
         return new QuizGenerationResult(generateLocalFallbackQuiz(cleanText, safeCount), true);
@@ -161,10 +159,12 @@ public class QuizGeneratorService {
 
     private List<String> buildCandidateModels() {
         Set<String> ordered = new LinkedHashSet<>();
-        ordered.addAll(DEFAULT_FREE_MODELS);
-        if (model != null && !model.isBlank() && !"gemini-4-argon".equalsIgnoreCase(model.trim())) {
+        if (model != null && !model.isBlank()
+                && !"gemini-4-argon".equalsIgnoreCase(model.trim())
+                && !"gemini-3.8-flash".equalsIgnoreCase(model.trim())) {
             ordered.add(model.trim());
         }
+        ordered.addAll(DEFAULT_FREE_MODELS);
         return new ArrayList<>(ordered);
     }
 
@@ -182,46 +182,64 @@ public class QuizGeneratorService {
         return new String(rawBytes, StandardCharsets.UTF_8);
     }
 
-    private String callGeminiWithRetry(String extractedText, int safeCount, String safeDifficulty) {
+    private Map<String, Object> buildQuizResponseSchema() {
+        Map<String, Object> questionProperties = Map.of(
+                "id", Map.of("type", "INTEGER"),
+                "sourceQuote", Map.of("type", "STRING"),
+                "question", Map.of("type", "STRING"),
+                "options", Map.of(
+                        "type", "ARRAY",
+                        "items", Map.of("type", "STRING")
+                ),
+                "answer", Map.of("type", "STRING"),
+                "explanation", Map.of("type", "STRING")
+        );
+
+        Map<String, Object> questionSchema = Map.of(
+                "type", "OBJECT",
+                "properties", questionProperties,
+                "required", List.of("id", "sourceQuote", "question", "options", "answer", "explanation")
+        );
+
+        return Map.of(
+                "type", "OBJECT",
+                "properties", Map.of(
+                        "questions", Map.of(
+                                "type", "ARRAY",
+                                "items", questionSchema
+                        )
+                ),
+                "required", List.of("questions")
+        );
+    }
+
+    private JsonNode callGeminiWithRetry(String extractedText, int safeCount, String safeDifficulty) {
         String difficultyGuidance = buildDifficultyGuidance(safeDifficulty);
         String prompt = """
-                You are an expert academic exam writer. Using ONLY the study material below,
-                create %d high-accuracy multiple-choice questions at %s difficulty.
-
-                Difficulty guide:
+                Create EXACTLY %d multiple-choice questions at %s difficulty using ONLY the study material below.
                 %s
+                Rules:
+                - Output exactly %d items numbered 1 to %d.
+                - Each item must have 4 distinct, concise options with exactly 1 correct answer.
+                - "answer" MUST exactly match one string in "options".
+                - "sourceQuote" must be a short 5-10 word quote from the text.
+                - "explanation" must be 1 brief sentence (under 18 words).
+                - Skip cover pages, author credits, and page numbers.
 
-                Strict accuracy rules:
-                1. Ground every question in a real fact or concept from the study material. First copy a short exact "sourceQuote" (5 to 15 words) from the material, then write the question and answer so that the quote proves the answer.
-                2. Do NOT invent outside facts, and do NOT ask about cover pages, author credits, page numbers, or table-of-contents metadata unless central to the topic.
-                3. Each question must be self-contained and unambiguous, with 4 distinct options of similar style and length, where ONLY ONE option is undeniably correct.
-                4. Keep "answer" identical to the exact string of the correct option in "options", and keep "explanation" to one concise sentence.
-
-                Return ONLY valid JSON (no markdown fences, no extra text) in this exact format:
-                {
-                  "questions": [
-                    {
-                      "id": 1,
-                      "sourceQuote": "Short exact quote from the study material",
-                      "question": "Clear, self-contained question?",
-                      "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
-                      "answer": "Option 2",
-                      "explanation": "Concise explanation grounded in the material"
-                    }
-                  ]
-                }
-
-                Study material:
+                Material:
                 \"\"\"%s\"\"\"
-                """.formatted(safeCount, safeDifficulty, difficultyGuidance, extractedText);
+                """.formatted(safeCount, safeDifficulty, difficultyGuidance, safeCount, safeCount, extractedText);
 
+        int maxOutputTokens = Math.max(2048, safeCount * 360);
         Map<String, Object> requestBody = Map.of(
                 "contents", List.of(
                         Map.of("parts", List.of(Map.of("text", prompt)))
                 ),
                 "generationConfig", Map.of(
                         "responseMimeType", "application/json",
-                        "temperature", 0.2
+                        "responseSchema", buildQuizResponseSchema(),
+                        "temperature", 0.2,
+                        "maxOutputTokens", maxOutputTokens
                 )
         );
 
@@ -229,61 +247,58 @@ public class QuizGeneratorService {
         RuntimeException lastException = null;
 
         for (String targetModel : candidateModels) {
-            for (int attempt = 0; attempt <= 1; attempt++) {
-                try {
-                    byte[] rawBytes = restClient.post()
-                            .uri(uriBuilder -> uriBuilder
-                                    .scheme("https")
-                                    .host("generativelanguage.googleapis.com")
-                                    .path("/v1beta/models/{model}:generateContent")
-                                    .queryParam("key", apiKey)
-                                    .build(targetModel))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .accept(MediaType.APPLICATION_JSON)
-                            .body(requestBody)
-                            .retrieve()
-                            .body(byte[].class);
+            try {
+                byte[] rawBytes = restClient.post()
+                        .uri(uriBuilder -> uriBuilder
+                                .scheme("https")
+                                .host("generativelanguage.googleapis.com")
+                                .path("/v1beta/models/{model}:generateContent")
+                                .queryParam("key", apiKey)
+                                .build(targetModel))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .body(requestBody)
+                        .retrieve()
+                        .body(byte[].class);
 
-                    String rawResponse = decodeResponseBytes(rawBytes);
-                    if (rawResponse.isBlank()) {
-                        throw new IllegalStateException("Empty response from Gemini API");
-                    }
-
-                    JsonNode root = objectMapper.readTree(rawResponse);
-                    String text = root.path("candidates")
-                            .path(0)
-                            .path("content")
-                            .path("parts")
-                            .path(0)
-                            .path("text")
-                            .asText("");
-
-                    if (text.isBlank()) {
-                        throw new IllegalStateException("No candidate text returned by " + targetModel);
-                    }
-                    return text;
-                } catch (RestClientResponseException ex) {
-                    lastException = ex;
-                    int status = ex.getStatusCode().value();
-                    boolean transientServerError = status == 503 || status == 500 || status == 502 || status == 504;
-                    if (transientServerError && attempt == 0) {
-                        sleepBeforeRetry(400L);
-                        continue;
-                    }
-                    if (transientServerError || status == 429 || status == 404 || status == 400) {
-                        log.warn("Model {} failed with HTTP {}, trying next Gemini model...", targetModel, status);
-                        break;
-                    }
-                    throw ex;
-                } catch (RestClientException | IllegalStateException ex) {
-                    lastException = ex;
-                    log.warn("Model {} request failed ({}), trying next Gemini model...", targetModel, ex.getMessage());
-                    break;
-                } catch (JsonProcessingException ex) {
-                    lastException = new IllegalStateException("Invalid JSON from " + targetModel, ex);
-                    log.warn("Model {} returned unparseable JSON, trying next Gemini model...", targetModel);
-                    break;
+                String rawResponse = decodeResponseBytes(rawBytes);
+                if (rawResponse.isBlank()) {
+                    throw new IllegalStateException("Empty response from Gemini API");
                 }
+
+                JsonNode root = objectMapper.readTree(rawResponse);
+                String text = root.path("candidates")
+                        .path(0)
+                        .path("content")
+                        .path("parts")
+                        .path(0)
+                        .path("text")
+                        .asText("");
+
+                if (text.isBlank()) {
+                    throw new IllegalStateException("No candidate text returned by " + targetModel);
+                }
+
+                JsonNode parsedQuiz = parseGeminiJson(text);
+                JsonNode questionsNode = parsedQuiz.path("questions");
+                if (!questionsNode.isArray() || questionsNode.isEmpty()) {
+                    throw new IllegalStateException("No questions returned by " + targetModel);
+                }
+                return parsedQuiz;
+            } catch (RestClientResponseException ex) {
+                lastException = ex;
+                int status = ex.getStatusCode().value();
+                if (status == 503 || status == 500 || status == 502 || status == 504 || status == 429 || status == 404 || status == 400) {
+                    log.warn("Model {} failed with HTTP {}, trying next Gemini model...", targetModel, status);
+                    continue;
+                }
+                throw ex;
+            } catch (RestClientException | IllegalStateException ex) {
+                lastException = ex;
+                log.warn("Model {} request failed ({}), trying next Gemini model...", targetModel, ex.getMessage());
+            } catch (JsonProcessingException ex) {
+                lastException = new IllegalStateException("Invalid JSON from " + targetModel, ex);
+                log.warn("Model {} returned unparseable JSON, trying next Gemini model...", targetModel);
             }
         }
 
@@ -293,20 +308,26 @@ public class QuizGeneratorService {
         throw new IllegalStateException("Exhausted Gemini retries");
     }
 
-    private void sleepBeforeRetry(long delayMs) {
-        try {
-            Thread.sleep(delayMs);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted during Gemini retry", ie);
-        }
-    }
-
     private JsonNode parseGeminiJson(String jsonText) throws JsonProcessingException {
         String trimmed = jsonText == null ? "" : jsonText.trim();
         trimmed = MARKDOWN_FENCE_START.matcher(trimmed).replaceFirst("");
-        trimmed = MARKDOWN_FENCE_END.matcher(trimmed).replaceFirst("");
-        return objectMapper.readTree(trimmed.trim());
+        trimmed = MARKDOWN_FENCE_END.matcher(trimmed).replaceFirst("").trim();
+
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            int firstBrace = trimmed.indexOf('{');
+            int lastBrace = trimmed.lastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace) {
+                trimmed = trimmed.substring(firstBrace, lastBrace + 1);
+            }
+        }
+
+        JsonNode parsed = objectMapper.readTree(trimmed);
+        if (parsed.isArray()) {
+            ObjectNode wrapper = objectMapper.createObjectNode();
+            wrapper.set("questions", parsed);
+            return wrapper;
+        }
+        return parsed;
     }
 
     public JsonNode generateLocalFallbackQuiz(String text, int count) {
