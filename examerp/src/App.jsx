@@ -474,6 +474,7 @@ export default function App() {
                 onAddMaterial={handleAddMaterial}
                 onDeleteMaterial={handleDeleteMaterial}
                 onUpdateConfidence={handleUpdateConfidence}
+                setCurrentView={setCurrentView}
               />
             )}
             {currentView === 'quiz' && (

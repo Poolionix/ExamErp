@@ -604,6 +604,16 @@ const MATERIALS_VIEW_STYLES = `
           color: #4f3df5;
           border-color: rgba(79, 61, 245, 0.25);
         }
+        .status-badge.status-clickable {
+          cursor: pointer;
+          border: 1px solid #cbd5e1;
+        }
+        .status-badge.status-scheduled.status-clickable {
+          border-color: rgba(79, 61, 245, 0.25);
+        }
+        .status-badge.status-clickable:hover {
+          filter: brightness(0.95);
+        }
         .mat-view-btn {
           padding: 4px 10px;
           border-radius: 8px;
@@ -711,7 +721,7 @@ const MATERIALS_VIEW_STYLES = `
         }
 `;
 
-export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
+export default function MaterialsView({ onAddMaterial, onDeleteMaterial, setCurrentView }) {
   const [activeTab, setActiveTab] = useState('All courses');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -807,7 +817,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'
           }`,
         confidence,
-        status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled in Calendar' : 'In Progress'),
+        status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled' : 'In Progress'),
         statusClass: completed ? 'status-completed' : (scheduledInCalendar ? 'status-scheduled' : 'status-in-progress'),
       };
     },
@@ -861,7 +871,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                 ...mat,
                 completed,
                 scheduledInCalendar,
-                status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled in Calendar' : 'In Progress'),
+                status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled' : 'In Progress'),
                 statusClass: completed ? 'status-completed' : (scheduledInCalendar ? 'status-scheduled' : 'status-in-progress'),
               };
             })
@@ -1370,12 +1380,31 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                       </div>
 
                       <div className="col-status" style={{ gap: '8px', flexWrap: 'wrap' }}>
-                        <span
-                          className={`status-badge ${item.statusClass || 'status-in-progress'}`}
-                          title="Complete a scheduled session in Study Calendar to mark as completed"
-                        >
-                          {item.completed ? '✓ Completed' : item.status}
-                        </span>
+                        {item.completed ? (
+                          <span
+                            className="status-badge status-completed"
+                            title="Completed via Study Calendar"
+                          >
+                            ✓ Completed
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`status-badge status-clickable ${item.statusClass || 'status-in-progress'}`}
+                            onClick={() => {
+                              if (typeof setCurrentView === 'function') {
+                                setCurrentView('calendar');
+                              }
+                            }}
+                            title={
+                              item.scheduledInCalendar
+                                ? 'Open Study Calendar to complete this scheduled session'
+                                : 'Schedule this topic in Study Calendar'
+                            }
+                          >
+                            {item.status || 'In Progress'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="mat-view-btn"
