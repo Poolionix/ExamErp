@@ -950,7 +950,26 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       }
     });
 
-    const pool = materials.length > 0
+    const completedTopicIds = new Set();
+    const completedTopicTitles = new Set();
+    topics.forEach((t) => {
+      if (t?.completed) {
+        if (t.topicId != null) completedTopicIds.add(Number(t.topicId));
+        const cleanT = String(t.topicName || '').trim().toLowerCase();
+        if (cleanT) completedTopicTitles.add(cleanT);
+      }
+    });
+
+    const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
+    const scheduledWeekTitles = new Set();
+    customBlocks.forEach((b) => {
+      if (weekIsoSet.has(b?.date)) {
+        const cleanB = String(b?.title || '').trim().toLowerCase();
+        if (cleanB) scheduledWeekTitles.add(cleanB);
+      }
+    });
+
+    const rawPool = materials.length > 0
       ? materials.map((m, idx) => {
         const id = m.materialId ?? m.id ?? idx;
         const conf = getItemConfidence('material', id, null) ?? 0;
@@ -976,6 +995,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         return {
           key: `material:${id}`,
           kind: 'material',
+          topicId: m.topicId ?? null,
           title: (m.fileName || m.title || `Topic ${idx + 1}`).replace(/\.[^/.]+$/, ''),
           code,
           priority,
@@ -990,6 +1010,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         return {
           key: `topic:${t.topicId ?? t.id ?? idx}`,
           kind: 'topic',
+          topicId: t.topicId ?? t.id ?? null,
           title: t.topicName || t.title || t.name || `Topic ${idx + 1}`,
           code,
           priority: 'High',
@@ -999,8 +1020,19 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         };
       });
 
+    const seenPoolTitles = new Set();
+    const pool = rawPool.filter((item) => {
+      const cleanTitle = String(item.title || '').trim().toLowerCase();
+      if (!cleanTitle || seenPoolTitles.has(cleanTitle)) return false;
+      if (item.topicId != null && completedTopicIds.has(Number(item.topicId))) return false;
+      if (completedTopicTitles.has(cleanTitle)) return false;
+      if (scheduledWeekTitles.has(cleanTitle)) return false;
+      seenPoolTitles.add(cleanTitle);
+      return true;
+    });
+
     if (pool.length === 0) {
-      setPlanNotice('Add materials or topics first so Auto-plan can schedule your week.');
+      setPlanNotice('All incomplete topics are already scheduled for this week or no topics are available.');
       return;
     }
 
@@ -1100,6 +1132,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
 
         nextBlocks.push(newItem);
         generatedPayloads.push(newItem);
+        scheduledWeekTitles.add(String(item.title || '').trim().toLowerCase());
         addedCount += 1;
         if (!item.examDate) {
           dayCursor = (dayCursor + 1) % targetDays.length;

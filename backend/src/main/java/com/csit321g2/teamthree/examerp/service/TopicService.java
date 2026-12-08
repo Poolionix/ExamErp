@@ -43,8 +43,34 @@ public class TopicService {
     }
 
     public Topic saveTopic(Topic topic) {
-        Long requestedMaterialId = topic != null ? topic.getMaterialId() : null;
-        Topic saved = topicRepository.save(topic);
+        if (topic == null) {
+            throw new IllegalArgumentException("Topic payload is required.");
+        }
+        Long requestedMaterialId = topic.getMaterialId();
+        String cleanName = topic.getTopicName() == null ? "" : topic.getTopicName().trim();
+
+        List<Topic> existingTopics = topic.getUserId() != null
+                ? topicRepository.findByUserId(topic.getUserId())
+                : topicRepository.findAll();
+
+        Topic matchedExisting = null;
+        if (requestedMaterialId != null) {
+            StudyMaterial mat = studyMaterialRepository.findById(requestedMaterialId).orElse(null);
+            if (mat != null && mat.getTopicId() != null) {
+                matchedExisting = topicRepository.findById(mat.getTopicId()).orElse(null);
+            }
+        }
+        if (matchedExisting == null && !cleanName.isEmpty()) {
+            for (Topic existing : existingTopics) {
+                if (existing.getTopicName() != null
+                        && existing.getTopicName().trim().equalsIgnoreCase(cleanName)) {
+                    matchedExisting = existing;
+                    break;
+                }
+            }
+        }
+
+        Topic saved = matchedExisting != null ? matchedExisting : topicRepository.save(topic);
         if (requestedMaterialId != null && saved.getTopicId() != null) {
             studyMaterialRepository.findById(requestedMaterialId).ifPresent((mat) -> {
                 if (mat.getTopicId() == null) {

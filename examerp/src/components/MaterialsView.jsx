@@ -788,7 +788,10 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           priority: chosenPriority,
           rawFile: uploadedFile,
         };
-        setMaterials((prev) => [finalItem, ...prev]);
+        setMaterials((prev) => {
+          const exists = prev.some((m) => m.id === finalItem.id);
+          return exists ? prev.map((m) => (m.id === finalItem.id ? finalItem : m)) : [finalItem, ...prev];
+        });
         window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
 
         if (onAddMaterial) {
