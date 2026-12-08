@@ -269,6 +269,35 @@ export function getMaterialViewUrl(materialId) {
   return `${API_BASE_URL}/materials/${encodeURIComponent(materialId)}/view`;
 }
 
+export async function fetchMaterialPreview(materialId) {
+  const headers = {};
+  const userId = getStoredUserId();
+  if (userId) {
+    headers['X-User-Id'] = String(userId);
+  }
+  try {
+    const rawAuth = sessionStorage.getItem('examerp_auth_user_v1');
+    const parsedAuth = rawAuth ? JSON.parse(rawAuth) : null;
+    const token = parsedAuth?.token || parsedAuth?.accessToken || localStorage.getItem('token');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  } catch (err) {
+    void err;
+  }
+
+  const response = await fetch(getMaterialViewUrl(materialId), { headers });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to open material (${response.status})`);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const blob = await response.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  return { blob, blobUrl, contentType };
+}
+
 export async function deleteMaterialApi(materialId) {
   const response = await fetch(`${API_BASE_URL}/materials/${materialId}`, {
     method: 'DELETE',

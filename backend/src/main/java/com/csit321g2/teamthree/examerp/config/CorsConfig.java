@@ -47,7 +47,8 @@ public class CorsConfig {
 
         config.setExposedHeaders(List.of(
                 "Authorization",
-                "Content-Type"
+                "Content-Type",
+                "Content-Disposition"
         ));
 
         config.setAllowCredentials(true);

@@ -8,6 +8,7 @@ import {
   deleteMaterialApi,
   getExamProfiles,
   uploadMaterialFile,
+  fetchMaterialPreview,
   getMaterialViewUrl,
   updateTopicCompletion,
 } from '../services/api';
@@ -350,8 +351,15 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   const [draftUploadCategory, setDraftUploadCategory] = useState('');
   const [draftUploadPriority, setDraftUploadPriority] = useState('Medium');
   const [previewMaterial, setPreviewMaterial] = useState(null);
+  const [previewState, setPreviewState] = useState({
+    loading: false,
+    error: '',
+    blobUrl: '',
+    contentType: '',
+  });
   const [togglingTopicId, setTogglingTopicId] = useState(null);
   const pendingCategoryRef = useRef('');
+  const previewBlobUrlRef = useRef('');
   const pendingPriorityRef = useRef('Medium');
   const fileInputRef = useRef(null);
 
@@ -639,17 +647,58 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     }
   };
 
-  const handleOpenPreview = (item) => {
-    if (!item?.id) return;
-    setPreviewMaterial(item);
+  const revokePreviewBlob = useCallback(() => {
+    if (previewBlobUrlRef.current) {
+      URL.revokeObjectURL(previewBlobUrlRef.current);
+      previewBlobUrlRef.current = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokePreviewBlob();
+    };
+  }, [revokePreviewBlob]);
+
+  const handleClosePreview = () => {
+    revokePreviewBlob();
+    setPreviewMaterial(null);
+    setPreviewState({ loading: false, error: '', blobUrl: '', contentType: '' });
   };
 
-  const isInlinePreviewable = (fileType = '', fileName = '') => {
+  const handleOpenPreview = async (item) => {
+    if (!item?.id) return;
+    revokePreviewBlob();
+    setPreviewMaterial(item);
+    setPreviewState({ loading: true, error: '', blobUrl: '', contentType: '' });
+    try {
+      const { blobUrl, contentType } = await fetchMaterialPreview(item.id);
+      previewBlobUrlRef.current = blobUrl;
+      setPreviewState({ loading: false, error: '', blobUrl, contentType });
+    } catch (err) {
+      setPreviewState({
+        loading: false,
+        error: err?.message || 'Unable to load material preview.',
+        blobUrl: '',
+        contentType: '',
+      });
+    }
+  };
+
+  const isInlinePreviewable = (fileType = '', fileName = '', contentType = '') => {
+    const ct = String(contentType || '').toLowerCase();
+    if (ct.includes('pdf') || ct.startsWith('image/') || ct.startsWith('text/')) {
+      return true;
+    }
     const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
     return ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'txt', 'md'].includes(ext);
   };
 
-  const isImageType = (fileType = '', fileName = '') => {
+  const isImageType = (fileType = '', fileName = '', contentType = '') => {
+    const ct = String(contentType || '').toLowerCase();
+    if (ct.startsWith('image/')) {
+      return true;
+    }
     const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
     return ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext);
   };
@@ -1467,7 +1516,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
       {previewMaterial && (
         <div
           className="mat-modal-backdrop"
-          onClick={() => setPreviewMaterial(null)}
+          onClick={handleClosePreview}
           role="dialog"
           aria-modal="true"
         >
@@ -1483,7 +1532,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <a
-                  href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  href={previewState.blobUrl || previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mat-view-btn"
@@ -1494,23 +1543,40 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                 <button
                   type="button"
                   className="mat-btn-cancel"
-                  onClick={() => setPreviewMaterial(null)}
+                  onClick={handleClosePreview}
                 >
                   Close
                 </button>
               </div>
             </div>
             <div className="mat-preview-body">
-              {isImageType(previewMaterial.fileType, previewMaterial.name) ? (
+              {previewState.loading ? (
+                <p style={{ color: '#64748b', fontWeight: 600 }}>Loading material preview...</p>
+              ) : previewState.error ? (
+                <div style={{ textAlign: 'center', padding: '2rem', maxWidth: '460px' }}>
+                  <p style={{ margin: '0 0 1rem', color: '#dc2626', fontWeight: 600 }}>
+                    {previewState.error}
+                  </p>
+                  <a
+                    href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mat-view-btn"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    Try opening directly
+                  </a>
+                </div>
+              ) : isImageType(previewMaterial.fileType, previewMaterial.name, previewState.contentType) ? (
                 <img
-                  src={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  src={previewState.blobUrl}
                   alt={previewMaterial.name}
                   className="mat-preview-img"
                 />
-              ) : isInlinePreviewable(previewMaterial.fileType, previewMaterial.name) ? (
+              ) : isInlinePreviewable(previewMaterial.fileType, previewMaterial.name, previewState.contentType) ? (
                 <iframe
                   title={previewMaterial.name}
-                  src={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  src={previewState.blobUrl}
                   className="mat-preview-frame"
                 />
               ) : (
@@ -1519,7 +1585,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                     Inline browser preview is not supported for .{previewMaterial.fileType || 'this'} files.
                   </p>
                   <a
-                    href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                    href={previewState.blobUrl || getMaterialViewUrl(previewMaterial.id)}
                     target="_blank"
                     rel="noopener noreferrer"
                     download={previewMaterial.name}
