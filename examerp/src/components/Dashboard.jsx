@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { getStudentQuizHistory } from '../services/api';
 import { getItemConfidence, subscribeConfidenceUpdates } from '../utils/confidenceStore';
 import { predictExamReadiness } from '../utils/readinessPredictor';
 import {
@@ -205,6 +206,25 @@ function resolveTopicPriority(item, confidence, priorityMap) {
   return 'Low';
 }
 
+function formatAttemptDateTime(isoValue) {
+  if (!isoValue) return 'Just now';
+  const parsed = new Date(isoValue);
+  if (Number.isNaN(parsed.getTime())) return String(isoValue);
+  return parsed.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function resolveScoreTone(pct) {
+  if (pct >= 80) return 'high';
+  if (pct >= 50) return 'mid';
+  return 'low';
+}
+
 export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [now, setNow] = useState(() => new Date());
   const [scheduledItem, setScheduledItem] = useState(() => readSavedSchedule());
@@ -213,6 +233,51 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [categoryMap, setCategoryMap] = useState(() => readSavedCategoriesMap());
   const [activityRange, setActivityRange] = useState('This week');
   const [confidenceTick, setConfidenceTick] = useState(0);
+  const [quizHistory, setQuizHistory] = useState([]);
+  const [quizHistoryLoading, setQuizHistoryLoading] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState('');
+
+  const currentUserId = currentUser?.id ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadHistory = () => {
+      if (!currentUserId) {
+        Promise.resolve().then(() => {
+          if (!cancelled) {
+            setQuizHistory([]);
+            setQuizHistoryLoading(false);
+          }
+        });
+        return;
+      }
+      getStudentQuizHistory({}, currentUserId)
+        .then((rows) => {
+          if (!cancelled) {
+            setQuizHistory(Array.isArray(rows) ? rows : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setQuizHistory([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setQuizHistoryLoading(false);
+          }
+        });
+    };
+
+    loadHistory();
+    window.addEventListener('examerp:quiz-history-updated', loadHistory);
+    window.addEventListener('focus', loadHistory);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('examerp:quiz-history-updated', loadHistory);
+      window.removeEventListener('focus', loadHistory);
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     const syncClock = () => {
@@ -406,6 +471,32 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
       }))
       .sort((a, b) => a.start.localeCompare(b.start));
   }, [studyBlocks, todayIso]);
+
+  const filteredQuizHistory = useMemo(() => {
+    const q = historyFilter.trim().toLowerCase();
+    if (!q) return quizHistory;
+    return quizHistory.filter((item) => {
+      const profileText = String(item?.examProfileLabel || '').toLowerCase();
+      const topicText = String(item?.topicTitle || '').toLowerCase();
+      return profileText.includes(q) || topicText.includes(q);
+    });
+  }, [quizHistory, historyFilter]);
+
+  const quizHistorySummary = useMemo(() => {
+    const totalAttempts = quizHistory.length;
+    if (totalAttempts === 0) {
+      return {
+        totalAttempts: 0,
+        averagePct: 0,
+        latestText: '—',
+      };
+    }
+    const pctSum = quizHistory.reduce((acc, item) => acc + (Number(item?.percentage) || 0), 0);
+    const averagePct = Math.round(pctSum / totalAttempts);
+    const latest = quizHistory[0];
+    const latestText = `${latest.score} / ${latest.totalQuestions} (${latest.percentage}%)`;
+    return { totalAttempts, averagePct, latestText };
+  }, [quizHistory]);
 
   const weeklyActivity = useMemo(() => {
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -1426,6 +1517,169 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
             display: none;
           }
         }
+        .dash-history-card {
+          margin-top: 20px;
+        }
+        .dash-history-controls {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+        .dash-history-filter {
+          padding: 7px 12px;
+          border-radius: 10px;
+          border: 1px solid #cbd5e1;
+          background: #f8fafc;
+          color: #0f172a;
+          font-size: 0.8rem;
+          min-width: 210px;
+        }
+        .dark .dash-history-filter,
+        .app-container.dark .dash-history-filter {
+          background: #0f172a;
+          border-color: #273249;
+          color: #f8fafc;
+        }
+        .dash-history-summary {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+          margin: 14px 0 16px;
+        }
+        .dash-history-stat {
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 12px 14px;
+        }
+        .dark .dash-history-stat,
+        .app-container.dark .dash-history-stat {
+          background: #0f172a;
+          border-color: #1e293b;
+        }
+        .dash-history-stat-label {
+          font-size: 0.72rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          color: #64748b;
+        }
+        .dark .dash-history-stat-label,
+        .app-container.dark .dash-history-stat-label {
+          color: #94a3b8;
+        }
+        .dash-history-stat-value {
+          font-size: 1.25rem;
+          font-weight: 800;
+          color: #0f172a;
+          margin-top: 4px;
+        }
+        .dark .dash-history-stat-value,
+        .app-container.dark .dash-history-stat-value {
+          color: #f8fafc;
+        }
+        .dash-history-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .dash-history-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 14px;
+          padding: 12px 14px;
+          border-radius: 12px;
+          border: 1px solid #e2e8f0;
+          background: #ffffff;
+          flex-wrap: wrap;
+        }
+        .dark .dash-history-row,
+        .app-container.dark .dash-history-row {
+          background: #0f172a;
+          border-color: #1e293b;
+        }
+        .dash-history-main {
+          min-width: 0;
+          flex: 1 1 240px;
+        }
+        .dash-history-title {
+          font-size: 0.92rem;
+          font-weight: 700;
+          color: #0f172a;
+        }
+        .dark .dash-history-title,
+        .app-container.dark .dash-history-title {
+          color: #f8fafc;
+        }
+        .dash-history-meta {
+          font-size: 0.78rem;
+          color: #64748b;
+          margin-top: 3px;
+        }
+        .dark .dash-history-meta,
+        .app-container.dark .dash-history-meta {
+          color: #94a3b8;
+        }
+        .dash-history-badges {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .dash-score-pill {
+          padding: 5px 10px;
+          border-radius: 999px;
+          font-size: 0.78rem;
+          font-weight: 800;
+        }
+        .dash-score-pill.high {
+          background: rgba(16, 185, 129, 0.14);
+          color: #059669;
+        }
+        .dash-score-pill.mid {
+          background: rgba(79, 61, 245, 0.12);
+          color: #4f3df5;
+        }
+        .dash-score-pill.low {
+          background: rgba(239, 68, 68, 0.12);
+          color: #dc2626;
+        }
+        .dark .dash-score-pill.mid,
+        .app-container.dark .dash-score-pill.mid {
+          color: #a5b4fc;
+        }
+        .dash-source-badge {
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 0.74rem;
+          font-weight: 700;
+        }
+        .dash-source-badge.gemini {
+          background: rgba(79, 61, 245, 0.12);
+          color: #4f3df5;
+        }
+        .dash-source-badge.fallback {
+          background: rgba(245, 158, 11, 0.16);
+          color: #b45309;
+        }
+        .dark .dash-source-badge.gemini,
+        .app-container.dark .dash-source-badge.gemini {
+          color: #c7d2fe;
+        }
+        .dark .dash-source-badge.fallback,
+        .app-container.dark .dash-source-badge.fallback {
+          color: #fcd34d;
+        }
+        @media (max-width: 720px) {
+          .dash-history-summary {
+            grid-template-columns: 1fr;
+          }
+          .dash-history-filter {
+            width: 100%;
+          }
+        }
       `}</style>
 
       <div className="welcome-header">
@@ -1739,6 +1993,85 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="dash-panel-card dash-history-card">
+        <div className="dash-panel-head">
+          <div>
+            <h2 className="dash-panel-title">Quiz Score History</h2>
+            <p className="dash-panel-sub">Track your diagnostic quiz attempts, scores, and AI sources over time.</p>
+          </div>
+          <div className="dash-history-controls">
+            <input
+              type="text"
+              className="dash-history-filter"
+              placeholder="Filter by exam or topic..."
+              value={historyFilter}
+              onChange={(e) => setHistoryFilter(e.target.value)}
+            />
+            <button
+              type="button"
+              className="dash-link-btn"
+              onClick={() => setCurrentView && setCurrentView('quiz')}
+            >
+              Take a quiz &rarr;
+            </button>
+          </div>
+        </div>
+
+        <div className="dash-history-summary">
+          <div className="dash-history-stat">
+            <div className="dash-history-stat-label">Total attempts</div>
+            <div className="dash-history-stat-value">{quizHistorySummary.totalAttempts}</div>
+          </div>
+          <div className="dash-history-stat">
+            <div className="dash-history-stat-label">Average score</div>
+            <div className="dash-history-stat-value">{quizHistorySummary.averagePct}%</div>
+          </div>
+          <div className="dash-history-stat">
+            <div className="dash-history-stat-label">Latest score</div>
+            <div className="dash-history-stat-value">{quizHistorySummary.latestText}</div>
+          </div>
+        </div>
+
+        {quizHistoryLoading ? (
+          <p style={{ margin: '12px 0', fontSize: '0.85rem', color: '#64748b' }}>
+            Loading quiz score history...
+          </p>
+        ) : filteredQuizHistory.length === 0 ? (
+          <p style={{ margin: '12px 0', fontSize: '0.85rem', color: '#64748b' }}>
+            {quizHistory.length === 0
+              ? 'No quiz attempts recorded yet. Complete a diagnostic quiz to track your scores.'
+              : 'No quiz attempts match that filter.'}
+          </p>
+        ) : (
+          <div className="dash-history-list">
+            {filteredQuizHistory.slice(0, 10).map((item) => {
+              const isGemini = item.source === 'GEMINI';
+              const tone = resolveScoreTone(Number(item.percentage) || 0);
+              return (
+                <div key={item.attemptId} className="dash-history-row">
+                  <div className="dash-history-main">
+                    <div className="dash-history-title">
+                      {item.examProfileLabel ? `${item.examProfileLabel} — ${item.topicTitle}` : item.topicTitle}
+                    </div>
+                    <div className="dash-history-meta">
+                      {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
+                    </div>
+                  </div>
+                  <div className="dash-history-badges">
+                    <span className={`dash-score-pill ${tone}`}>
+                      {item.score} / {item.totalQuestions} ({item.percentage}%)
+                    </span>
+                    <span className={`dash-source-badge ${isGemini ? 'gemini' : 'fallback'}`}>
+                      {isGemini ? 'Gemini AI' : 'Local Backup'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

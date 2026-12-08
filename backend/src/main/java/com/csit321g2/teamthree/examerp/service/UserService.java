@@ -16,10 +16,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
+import com.csit321g2.teamthree.examerp.model.QuizAttempt;
 import com.csit321g2.teamthree.examerp.model.StudySchedule;
 import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.model.User;
 import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
+import com.csit321g2.teamthree.examerp.repository.QuizAttemptRepository;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
 import com.csit321g2.teamthree.examerp.repository.StudyScheduleRepository;
 import com.csit321g2.teamthree.examerp.repository.TopicRepository;
@@ -35,6 +37,7 @@ public class UserService {
     private final ExamProfileRepository examProfileRepository;
     private final StudyMaterialRepository studyMaterialRepository;
     private final StudyScheduleRepository studyScheduleRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
     private final TopicRepository topicRepository;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
 
@@ -46,12 +49,14 @@ public class UserService {
             ExamProfileRepository examProfileRepository,
             StudyMaterialRepository studyMaterialRepository,
             StudyScheduleRepository studyScheduleRepository,
+            QuizAttemptRepository quizAttemptRepository,
             TopicRepository topicRepository,
             ObjectProvider<JavaMailSender> mailSenderProvider) {
         this.userRepository = userRepository;
         this.examProfileRepository = examProfileRepository;
         this.studyMaterialRepository = studyMaterialRepository;
         this.studyScheduleRepository = studyScheduleRepository;
+        this.quizAttemptRepository = quizAttemptRepository;
         this.topicRepository = topicRepository;
         this.mailSenderProvider = mailSenderProvider;
     }
@@ -243,6 +248,11 @@ public class UserService {
         }
         if ("ADMIN".equalsIgnoreCase(existingUser.getRole())) {
             throw new IllegalArgumentException("The System Admin account cannot be deleted.");
+        }
+
+        List<QuizAttempt> userAttempts = quizAttemptRepository.findByUser_Id(id);
+        if (!userAttempts.isEmpty()) {
+            quizAttemptRepository.deleteAll(userAttempts);
         }
 
         List<Topic> userTopics = topicRepository.findByUserId(id);

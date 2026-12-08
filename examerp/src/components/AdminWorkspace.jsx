@@ -5,6 +5,7 @@ import {
   deleteAdminUser,
   getAdminMaterials,
   getAdminOverview,
+  getAdminQuizAttempts,
   getAdminQuizLogs,
   getAdminUsers,
   toggleAdminUserStatus,
@@ -63,6 +64,7 @@ export default function AdminWorkspace({
   const [users, setUsers] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [quizLogs, setQuizLogs] = useState([]);
+  const [quizAttempts, setQuizAttempts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
 
@@ -101,13 +103,15 @@ export default function AdminWorkspace({
       getAdminUsers(),
       getAdminMaterials(),
       getAdminQuizLogs(),
+      getAdminQuizAttempts().catch(() => []),
     ])
-      .then(([ov, userList, matList, logs]) => {
+      .then(([ov, userList, matList, logs, attempts]) => {
         if (cancelled) return;
         setOverview(ov);
         setUsers(Array.isArray(userList) ? userList : []);
         setMaterials(Array.isArray(matList) ? matList : []);
         setQuizLogs(Array.isArray(logs) ? logs : []);
+        setQuizAttempts(Array.isArray(attempts) ? attempts : []);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -1273,6 +1277,65 @@ export default function AdminWorkspace({
                     >
                       {renderMaterialsCard()}
                     </section>
+                    <div className="admin-panel-card">
+                      <div className="admin-card-head">
+                        <div>
+                          <h3 className="admin-card-title">Student Quiz Attempts</h3>
+                          <p className="admin-card-sub">Read-only record of completed student quiz scores and AI sources</p>
+                        </div>
+                      </div>
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>STUDENT</th>
+                              <th>EXAM / TOPIC</th>
+                              <th>DIFFICULTY</th>
+                              <th>SCORE</th>
+                              <th>SOURCE</th>
+                              <th>COMPLETED AT</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {quizAttempts.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                                  No student quiz attempts recorded yet.
+                                </td>
+                              </tr>
+                            ) : (
+                              quizAttempts.map((attempt) => (
+                                <tr key={attempt.attemptId}>
+                                  <td>
+                                    <strong>{attempt.studentName}</strong>
+                                    {attempt.studentEmail && (
+                                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{attempt.studentEmail}</div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    {attempt.examProfileLabel
+                                      ? `${attempt.examProfileLabel} — ${attempt.topicTitle}`
+                                      : attempt.topicTitle}
+                                  </td>
+                                  <td>{attempt.difficulty}</td>
+                                  <td>
+                                    <strong>
+                                      {attempt.score} / {attempt.totalQuestions} ({attempt.percentage}%)
+                                    </strong>
+                                  </td>
+                                  <td>
+                                    <span className={`admin-status-tag ${attempt.source === 'GEMINI' ? 'approved' : 'flagged'}`}>
+                                      {attempt.sourceLabel || (attempt.source === 'GEMINI' ? 'Gemini AI' : 'Local Backup')}
+                                    </span>
+                                  </td>
+                                  <td>{formatShortDate(attempt.completedAt)}</td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </>
                 )}
               </>
@@ -1340,6 +1403,65 @@ export default function AdminWorkspace({
                                   <td>{log.questionCount}</td>
                                   <td>{log.groundedCount}/{log.questionCount}</td>
                                   <td>{formatShortDate(log.createdAt)}</td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                    <div className="admin-panel-card">
+                      <div className="admin-card-head">
+                        <div>
+                          <h3 className="admin-card-title">Student Quiz Attempts</h3>
+                          <p className="admin-card-sub">Read-only record of completed student quiz scores and AI sources</p>
+                        </div>
+                      </div>
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>STUDENT</th>
+                              <th>EXAM / TOPIC</th>
+                              <th>DIFFICULTY</th>
+                              <th>SCORE</th>
+                              <th>SOURCE</th>
+                              <th>COMPLETED AT</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {quizAttempts.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                                  No student quiz attempts recorded yet.
+                                </td>
+                              </tr>
+                            ) : (
+                              quizAttempts.map((attempt) => (
+                                <tr key={attempt.attemptId}>
+                                  <td>
+                                    <strong>{attempt.studentName}</strong>
+                                    {attempt.studentEmail && (
+                                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{attempt.studentEmail}</div>
+                                    )}
+                                  </td>
+                                  <td>
+                                    {attempt.examProfileLabel
+                                      ? `${attempt.examProfileLabel} — ${attempt.topicTitle}`
+                                      : attempt.topicTitle}
+                                  </td>
+                                  <td>{attempt.difficulty}</td>
+                                  <td>
+                                    <strong>
+                                      {attempt.score} / {attempt.totalQuestions} ({attempt.percentage}%)
+                                    </strong>
+                                  </td>
+                                  <td>
+                                    <span className={`admin-status-tag ${attempt.source === 'GEMINI' ? 'approved' : 'flagged'}`}>
+                                      {attempt.sourceLabel || (attempt.source === 'GEMINI' ? 'Gemini AI' : 'Local Backup')}
+                                    </span>
+                                  </td>
+                                  <td>{formatShortDate(attempt.completedAt)}</td>
                                 </tr>
                               ))
                             )}

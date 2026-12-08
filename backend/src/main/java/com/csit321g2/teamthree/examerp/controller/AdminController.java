@@ -15,15 +15,18 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.csit321g2.teamthree.examerp.service.AdminService;
+import com.csit321g2.teamthree.examerp.service.QuizAttemptService;
 
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
 
     private final AdminService adminService;
+    private final QuizAttemptService quizAttemptService;
 
-    public AdminController(AdminService adminService) {
+    public AdminController(AdminService adminService, QuizAttemptService quizAttemptService) {
         this.adminService = adminService;
+        this.quizAttemptService = quizAttemptService;
     }
 
     @GetMapping("/overview")
@@ -143,6 +146,17 @@ public class AdminController {
         try {
             adminService.verifyAdminAccess(adminUserId);
             return ResponseEntity.ok(adminService.getQuizLogs());
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @GetMapping("/quiz-attempts")
+    public ResponseEntity<?> getQuizAttempts(
+            @RequestHeader(value = "X-Admin-User-Id", required = false) Long adminUserId) {
+        try {
+            adminService.verifyAdminAccess(adminUserId);
+            return ResponseEntity.ok(quizAttemptService.getAllAttemptsForAdmin());
         } catch (SecurityException ex) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", ex.getMessage()));
         }

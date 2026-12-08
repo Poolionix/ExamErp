@@ -8,6 +8,7 @@ import AdminWorkspace from './components/AdminWorkspace';
 import {
   getMaterials,
   getSavedThemeMode,
+  recordQuizAttempt,
   saveThemeMode,
 } from './services/api';
 import { getItemConfidence } from './utils/confidenceStore';
@@ -15,6 +16,7 @@ import {
   filterItemsByCurrentUser,
   getStoredUserId,
   migrateLegacyStorageForUser,
+  readUserJson,
 } from './utils/userStorage';
 import {
   EXAM_ENDED_EVENT,
@@ -212,15 +214,50 @@ export default function App() {
         ? Math.round((score / total) * 100)
         : null;
 
-    if (!targetId || computedConfidence === null) return;
+    if (targetId && computedConfidence !== null) {
+      setExams((prev) =>
+        (Array.isArray(prev) ? prev : []).map((ex) =>
+          ex.id === targetId || ex.materialId === targetId
+            ? { ...ex, confidence: computedConfidence, status: 'Completed' }
+            : ex
+        )
+      );
+    }
 
-    setExams((prev) =>
-      (Array.isArray(prev) ? prev : []).map((ex) =>
-        ex.id === targetId || ex.materialId === targetId
-          ? { ...ex, confidence: computedConfidence, status: 'Completed' }
-          : ex
+    if (Number.isFinite(score) && Number.isFinite(total) && total > 0 && currentUser?.id) {
+      const topicObj = result.topic || {};
+      const topicTitle = topicObj.name || topicObj.fileName || topicObj.title || 'Diagnostic Quiz';
+      const code = String(topicObj.code || topicObj.courseCode || '').trim().toUpperCase();
+      const rawProfiles = readUserJson('examerp_exam_profiles_v1', []);
+      const profiles = Array.isArray(rawProfiles) ? rawProfiles : [];
+      const matchedProfile =
+        profiles.find((p) => code && String(p?.courseCode || '').trim().toUpperCase() === code) ||
+        profiles.find((p) => p?.isActive) ||
+        profiles[0] ||
+        null;
+
+      const examProfileLabel = matchedProfile
+        ? [matchedProfile.courseCode, matchedProfile.examName].filter(Boolean).join(' — ')
+        : (code && code !== 'FILE' ? code : '');
+
+      recordQuizAttempt(
+        {
+          examProfileId: matchedProfile?.profileId ?? null,
+          examProfileLabel,
+          topicTitle,
+          materialId: topicObj.materialId ?? (typeof topicObj.id === 'number' ? topicObj.id : null),
+          difficulty: result.difficulty || 'Medium',
+          score,
+          totalQuestions: total,
+          source: result.source || 'LOCAL_FALLBACK',
+        },
+        currentUser.id
       )
-    );
+        .then(() => {
+          window.dispatchEvent(new CustomEvent('examerp:quiz-history-updated'));
+        })
+        .catch(() => {});
+    }
   };
 
   const handleLoginSuccess = (responseData) => {

@@ -526,3 +526,54 @@ export async function getAdminQuizLogs() {
   }
   return data;
 }
+
+export async function getAdminQuizAttempts() {
+  const response = await fetch(`${API_BASE_URL}/admin/quiz-attempts`, {
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load student quiz attempts');
+  }
+  return data;
+}
+
+export async function recordQuizAttempt(attemptData, userId = getStoredUserId()) {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  const headers = { 'Content-Type': 'application/json' };
+  if (userId) {
+    headers['X-User-Id'] = String(userId);
+  }
+  const response = await fetch(`${API_BASE_URL}/student/quiz-history${query}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(attemptData),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to record quiz attempt');
+  }
+  return data;
+}
+
+export async function getStudentQuizHistory(
+  { examProfile = '', topic = '' } = {},
+  userId = getStoredUserId()
+) {
+  if (!userId) {
+    return [];
+  }
+  const params = new URLSearchParams();
+  params.set('userId', String(userId));
+  if (examProfile && examProfile.trim()) params.set('examProfile', examProfile.trim());
+  if (topic && topic.trim()) params.set('topic', topic.trim());
+
+  const response = await fetch(`${API_BASE_URL}/student/quiz-history?${params.toString()}`, {
+    headers: { 'X-User-Id': String(userId) },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load quiz history');
+  }
+  return Array.isArray(data) ? data : [];
+}

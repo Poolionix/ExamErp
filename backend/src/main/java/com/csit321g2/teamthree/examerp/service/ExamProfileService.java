@@ -6,15 +6,21 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
+import com.csit321g2.teamthree.examerp.model.QuizAttempt;
 import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
+import com.csit321g2.teamthree.examerp.repository.QuizAttemptRepository;
 
 @Service
 public class ExamProfileService {
 
     private final ExamProfileRepository examProfileRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
 
-    public ExamProfileService(ExamProfileRepository examProfileRepository) {
+    public ExamProfileService(
+            ExamProfileRepository examProfileRepository,
+            QuizAttemptRepository quizAttemptRepository) {
         this.examProfileRepository = examProfileRepository;
+        this.quizAttemptRepository = quizAttemptRepository;
     }
 
     public List<ExamProfile> getAllExamProfiles() {
@@ -51,6 +57,13 @@ public class ExamProfileService {
     }
 
     public void deleteExamProfile(Long id) {
+        List<QuizAttempt> linkedAttempts = quizAttemptRepository.findByExamProfile_ProfileId(id);
+        if (!linkedAttempts.isEmpty()) {
+            for (QuizAttempt attempt : linkedAttempts) {
+                attempt.setExamProfile(null);
+            }
+            quizAttemptRepository.saveAll(linkedAttempts);
+        }
         examProfileRepository.deleteById(id);
     }
 }

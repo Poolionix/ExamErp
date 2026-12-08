@@ -123,6 +123,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(10);
 
   const [questions, setQuestions] = useState(FALLBACK_QUESTIONS);
+  const [quizSource, setQuizSource] = useState('LOCAL_FALLBACK');
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [quizError, setQuizError] = useState('');
 
@@ -163,6 +164,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
           score: finalScore,
           total: questions.length,
           confidence: updatedConfidence,
+          source: quizSource,
           answers: answersMap
         });
       } catch (err) {
@@ -171,7 +173,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
     }
     setTimedOut(wasTimedOut);
     setViewState('summary');
-  }, [questions, selectedTopic, onCompleteQuiz, difficulty, timeLimitMinutes]);
+  }, [questions, selectedTopic, onCompleteQuiz, difficulty, timeLimitMinutes, quizSource]);
 
   useEffect(() => {
     finishQuizRef.current = finishQuiz;
@@ -212,8 +214,9 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
     setSecondsLeft(null);
   };
 
-  const activateQuizSession = (nextQuestions) => {
+  const activateQuizSession = (nextQuestions, sourceValue = 'LOCAL_FALLBACK') => {
     setQuestions(nextQuestions);
+    setQuizSource(sourceValue);
     setTimedOut(false);
     setSecondsLeft(timeLimitMinutes > 0 ? timeLimitMinutes * 60 : null);
     setViewState('active');
@@ -233,7 +236,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
 
     if (!selectedTopic?.rawFile && !materialId) {
       setQuizError('No local file or saved material attached. Showing sample questions instead.');
-      activateQuizSession(FALLBACK_QUESTIONS);
+      activateQuizSession(FALLBACK_QUESTIONS, 'LOCAL_FALLBACK');
       return;
     }
 
@@ -290,18 +293,19 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
       const parsed = normalizeGeneratedQuestions(response);
 
       if (parsed.length > 0) {
-        if (response?.source === 'LOCAL_FALLBACK' || response?.source === 'fallback') {
+        const isFallback = response?.source === 'LOCAL_FALLBACK' || response?.source === 'fallback';
+        if (isFallback) {
           setQuizError('AI quiz service was temporarily unavailable — showing local fallback questions instead.');
         }
-        activateQuizSession(parsed);
+        activateQuizSession(parsed, isFallback ? 'LOCAL_FALLBACK' : 'GEMINI');
       } else {
         setQuizError('Backend returned no questions for this material. Showing sample questions instead.');
-        activateQuizSession(FALLBACK_QUESTIONS);
+        activateQuizSession(FALLBACK_QUESTIONS, 'LOCAL_FALLBACK');
       }
     } catch (error) {
       console.error('Error generating quiz:', error);
       setQuizError(`${error.message || 'Failed to generate quiz'}. Showing sample questions instead.`);
-      activateQuizSession(FALLBACK_QUESTIONS);
+      activateQuizSession(FALLBACK_QUESTIONS, 'LOCAL_FALLBACK');
     } finally {
       setLoadingQuiz(false);
     }
@@ -554,7 +558,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
               type="button"
               onClick={() => {
                 resetSessionStates();
-                activateQuizSession(questions);
+                activateQuizSession(questions, quizSource);
               }}
             >
               Retake quiz →
