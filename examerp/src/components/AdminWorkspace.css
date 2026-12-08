@@ -469,6 +469,13 @@
   gap: 1.35rem;
 }
 
+.admin-scroll-section {
+  scroll-margin-top: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+}
+
 .admin-page-head {
   display: flex;
   justify-content: space-between;

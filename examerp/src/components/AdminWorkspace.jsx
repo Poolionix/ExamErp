@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   changePassword,
   deleteAdminMaterial,
@@ -84,6 +84,16 @@ export default function AdminWorkspace({
   const [confirmPw, setConfirmPw] = useState('');
   const [pwSaving, setPwSaving] = useState(false);
 
+  const mainScrollRef = useRef(null);
+  const overviewSectionRef = useRef(null);
+  const usersSectionRef = useRef(null);
+  const materialsSectionRef = useRef(null);
+  const isProgrammaticScrollRef = useRef(false);
+  const scrollUnlockTimerRef = useRef(null);
+
+  const isOverviewMode =
+    activeTab === 'overview' || activeTab === 'users' || activeTab === 'materials';
+
   useEffect(() => {
     let cancelled = false;
     Promise.all([
@@ -113,6 +123,99 @@ export default function AdminWorkspace({
       cancelled = true;
     };
   }, [timeframeDays]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollUnlockTimerRef.current) {
+        clearTimeout(scrollUnlockTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOverviewMode || loading) {
+      return undefined;
+    }
+
+    const scrollContainer = mainScrollRef.current;
+    let frameId = null;
+
+    const updateActiveSectionFromScroll = () => {
+      frameId = null;
+      if (isProgrammaticScrollRef.current) {
+        return;
+      }
+
+      const isContainerScrollable =
+        scrollContainer &&
+        scrollContainer.scrollHeight > scrollContainer.clientHeight + 4;
+
+      if (isContainerScrollable) {
+        const atBottom =
+          scrollContainer.scrollHeight -
+            scrollContainer.scrollTop -
+            scrollContainer.clientHeight <=
+          24;
+        if (atBottom) {
+          setActiveTab((prev) => (prev === 'materials' ? prev : 'materials'));
+          return;
+        }
+      } else {
+        const atWindowBottom =
+          document.documentElement.scrollHeight -
+            window.scrollY -
+            window.innerHeight <=
+          24;
+        if (atWindowBottom) {
+          setActiveTab((prev) => (prev === 'materials' ? prev : 'materials'));
+          return;
+        }
+      }
+
+      const containerTop = isContainerScrollable
+        ? scrollContainer.getBoundingClientRect().top
+        : 0;
+      const thresholdTop = containerTop + 150;
+
+      const sections = [
+        { id: 'materials', el: materialsSectionRef.current },
+        { id: 'users', el: usersSectionRef.current },
+        { id: 'overview', el: overviewSectionRef.current },
+      ];
+
+      let matchedId = 'overview';
+      for (const sec of sections) {
+        if (!sec.el) continue;
+        const rect = sec.el.getBoundingClientRect();
+        if (rect.top <= thresholdTop) {
+          matchedId = sec.id;
+          break;
+        }
+      }
+
+      setActiveTab((prev) => (prev === matchedId ? prev : matchedId));
+    };
+
+    const handleScroll = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(updateActiveSectionFromScroll);
+    };
+
+    if (scrollContainer) {
+      scrollContainer.addEventListener('scroll', handleScroll, { passive: true });
+    }
+    window.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      if (scrollContainer) {
+        scrollContainer.removeEventListener('scroll', handleScroll);
+      }
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, [isOverviewMode, loading]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -335,8 +438,50 @@ export default function AdminWorkspace({
   ];
 
   const selectTab = (tabId) => {
-    setActiveTab(tabId);
     setIsMobileSidebarOpen(false);
+    if (scrollUnlockTimerRef.current) {
+      clearTimeout(scrollUnlockTimerRef.current);
+      scrollUnlockTimerRef.current = null;
+    }
+
+    if (tabId === 'overview' || tabId === 'users' || tabId === 'materials') {
+      const wasOverviewMode = isOverviewMode;
+      setActiveTab(tabId);
+      isProgrammaticScrollRef.current = true;
+      scrollUnlockTimerRef.current = setTimeout(() => {
+        isProgrammaticScrollRef.current = false;
+      }, 750);
+
+      const scrollToTarget = () => {
+        const refMap = {
+          overview: overviewSectionRef,
+          users: usersSectionRef,
+          materials: materialsSectionRef,
+        };
+        const targetEl = refMap[tabId]?.current;
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+
+      if (wasOverviewMode) {
+        window.requestAnimationFrame(scrollToTarget);
+      } else {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(scrollToTarget);
+        });
+      }
+      return;
+    }
+
+    isProgrammaticScrollRef.current = false;
+    setActiveTab(tabId);
+    window.requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
   };
 
   const renderQuizReliabilityCard = () => (
@@ -545,11 +690,16 @@ export default function AdminWorkspace({
 
       <div className="admin-table-footer">
         <span>Showing {filteredUsers.length} of {users.length} accounts</span>
-        {activeTab !== 'users' && (
+        {(userSearch || userRoleFilter !== 'all' || userStatusFilter !== 'all' || activeTab !== 'users') && (
           <button
             type="button"
             className="admin-link-action"
-            onClick={() => selectTab('users')}
+            onClick={() => {
+              setUserSearch('');
+              setUserRoleFilter('all');
+              setUserStatusFilter('all');
+              selectTab('users');
+            }}
           >
             View all {users.length} users
           </button>
@@ -570,7 +720,7 @@ export default function AdminWorkspace({
         </button>
       </div>
 
-      {activeTab === 'materials' && (
+      {isOverviewMode && (
         <div className="admin-filter-bar">
           <div className="admin-search-wrap">
             <span className="admin-search-icon">
@@ -719,7 +869,7 @@ export default function AdminWorkspace({
       title: 'Admin Settings',
       subtitle: 'Single-Admin enforcement, AI fallback configuration, and security.',
     },
-  }[activeTab];
+  }[isOverviewMode ? 'overview' : activeTab];
 
   return (
     <div className={`admin-layout ${darkMode ? 'dark' : ''}`}>
@@ -911,197 +1061,242 @@ export default function AdminWorkspace({
           </div>
         </header>
 
-        <main className="admin-body">
+        <main className="admin-body" ref={mainScrollRef}>
           <div className="admin-content-stack">
-            <div className="admin-page-head">
-              <div>
-                <div className="admin-eyebrow">{pageMeta.eyebrow}</div>
-                <h1 className="admin-page-title">{pageMeta.title}</h1>
-                <p className="admin-page-subtitle">{pageMeta.subtitle}</p>
-              </div>
-              <span className={`admin-status-pill ${overview?.geminiConfigured === false ? 'warn' : ''}`}>
-                <span className={`admin-health-dot ${overview?.geminiConfigured === false ? 'warn' : ''}`} />
-                {overview?.geminiConfigured === false
-                  ? 'Operational (Local fallback ready)'
-                  : 'All systems operational'}
-              </span>
-            </div>
-
-            {feedback.message && (
-              <div className={feedback.type === 'error' ? 'admin-alert-error' : 'admin-alert-success'}>
-                {feedback.message}
-              </div>
-            )}
-
-            {loading && !overview ? (
-              <div className="admin-panel-card" style={{ textAlign: 'center', padding: '2.5rem' }}>
-                Loading platform intelligence...
-              </div>
-            ) : (
+            {isOverviewMode ? (
               <>
-                {activeTab === 'overview' && (
+                <section
+                  id="section-overview"
+                  ref={overviewSectionRef}
+                  className="admin-scroll-section"
+                  style={{ scrollMarginTop: '96px' }}
+                >
+                  <div className="admin-page-head">
+                    <div>
+                      <div className="admin-eyebrow">{pageMeta.eyebrow}</div>
+                      <h1 className="admin-page-title">{pageMeta.title}</h1>
+                      <p className="admin-page-subtitle">{pageMeta.subtitle}</p>
+                    </div>
+                    <span className={`admin-status-pill ${overview?.geminiConfigured === false ? 'warn' : ''}`}>
+                      <span className={`admin-health-dot ${overview?.geminiConfigured === false ? 'warn' : ''}`} />
+                      {overview?.geminiConfigured === false
+                        ? 'Operational (Local fallback ready)'
+                        : 'All systems operational'}
+                    </span>
+                  </div>
+
+                  {feedback.message && (
+                    <div className={feedback.type === 'error' ? 'admin-alert-error' : 'admin-alert-success'}>
+                      {feedback.message}
+                    </div>
+                  )}
+
+                  {loading && !overview ? (
+                    <div className="admin-panel-card" style={{ textAlign: 'center', padding: '2.5rem' }}>
+                      Loading platform intelligence...
+                    </div>
+                  ) : (
+                    <>
+                      <div className="admin-kpi-grid">
+                        <div className="admin-kpi-card">
+                          <div className="admin-kpi-top">
+                            <span className="admin-kpi-icon indigo">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                                <circle cx="9" cy="7" r="4" />
+                              </svg>
+                            </span>
+                            <span className="admin-kpi-pill">Students</span>
+                          </div>
+                          <span className="admin-kpi-label">Total Students</span>
+                          <span className="admin-kpi-val">{overview?.totalStudents ?? 0}</span>
+                          <span className="admin-kpi-sub">
+                            {overview?.activeStudents ?? 0} active accounts
+                          </span>
+                        </div>
+
+                        <div className="admin-kpi-card">
+                          <div className="admin-kpi-top">
+                            <span className="admin-kpi-icon violet">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                              </svg>
+                            </span>
+                            <span className="admin-kpi-pill">Profiles</span>
+                          </div>
+                          <span className="admin-kpi-label">Active Exam Profiles</span>
+                          <span className="admin-kpi-val">{overview?.activeExamProfiles ?? 0}</span>
+                          <span className="admin-kpi-sub">
+                            Across {overview?.distinctTopicsCount ?? 0} topics & subjects
+                          </span>
+                        </div>
+
+                        <div className="admin-kpi-card">
+                          <div className="admin-kpi-top">
+                            <span className="admin-kpi-icon cyan">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                <polyline points="14 2 14 8 20 8" />
+                              </svg>
+                            </span>
+                            <span className="admin-kpi-pill">{overview?.readyMaterials ?? 0} Ready</span>
+                          </div>
+                          <span className="admin-kpi-label">Uploaded Materials</span>
+                          <span className="admin-kpi-val">{overview?.uploadedMaterials ?? 0}</span>
+                          <span className="admin-kpi-sub">PDFs & study notes</span>
+                        </div>
+
+                        <div className="admin-kpi-card">
+                          <div className="admin-kpi-top">
+                            <span className="admin-kpi-icon amber">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+                              </svg>
+                            </span>
+                            <span className="admin-kpi-pill">{overview?.geminiPercent ?? 0}% AI</span>
+                          </div>
+                          <span className="admin-kpi-label">Quizzes Generated</span>
+                          <span className="admin-kpi-val">{overview?.quizzesGenerated ?? 0}</span>
+                          <span className="admin-kpi-sub">
+                            {overview?.geminiPercent ?? 0}% Gemini AI &bull; {overview?.fallbackPercent ?? 0}% fallback
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="admin-split-grid">
+                        {renderQuizReliabilityCard()}
+
+                        <div className="admin-panel-card">
+                          <div className="admin-card-head">
+                            <div>
+                              <h3 className="admin-card-title">AI & Content Governance</h3>
+                              <p className="admin-card-sub">Ethical AI and quality controls</p>
+                            </div>
+                            <span className="admin-shield-badge">
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                                <polyline points="9 12 11 14 15 10" />
+                              </svg>
+                            </span>
+                          </div>
+
+                          <div className="admin-gov-list">
+                            <div className="admin-gov-item">
+                              <div className="admin-gov-left">
+                                <span className="admin-gov-dot green" />
+                                <div>
+                                  <div className="admin-gov-title">Material grounding verification</div>
+                                  <div className="admin-gov-sub">
+                                    {overview?.groundedChecksPassed ?? 0} of {overview?.groundedChecksTotal ?? 0} checks passed
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="admin-gov-right">{overview?.groundingRate ?? 100}%</span>
+                            </div>
+
+                            <div className="admin-gov-item">
+                              <div className="admin-gov-left">
+                                <span className={`admin-gov-dot ${(overview?.flaggedMaterials ?? 0) > 0 ? 'amber' : 'green'}`} />
+                                <div>
+                                  <div className="admin-gov-title">Unreadable file flags</div>
+                                  <div className="admin-gov-sub">
+                                    {overview?.flaggedMaterials ?? 0} materials need review
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="admin-gov-review-btn"
+                                onClick={() => selectTab('materials')}
+                              >
+                                Review
+                              </button>
+                            </div>
+
+                            <div className="admin-gov-item">
+                              <div className="admin-gov-left">
+                                <span className="admin-gov-dot green" />
+                                <div>
+                                  <div className="admin-gov-title">Fallback readiness</div>
+                                  <div className="admin-gov-sub">
+                                    Local generator verified &bull; Continuity active
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="admin-gov-right">Ready</span>
+                            </div>
+
+                            <div className="admin-gov-item">
+                              <div className="admin-gov-left">
+                                <span className="admin-gov-dot indigo" />
+                                <div>
+                                  <div className="admin-gov-title">Bias & quality sampling</div>
+                                  <div className="admin-gov-sub">Human-in-the-loop audit active</div>
+                                </div>
+                              </div>
+                              <span className="admin-gov-right">On track</span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="admin-primary-btn"
+                            onClick={() => setShowGovernanceModal(true)}
+                          >
+                            View governance report
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                {!loading && overview && (
                   <>
-                    <div className="admin-kpi-grid">
-                      <div className="admin-kpi-card">
-                        <div className="admin-kpi-top">
-                          <span className="admin-kpi-icon indigo">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                              <circle cx="9" cy="7" r="4" />
-                            </svg>
-                          </span>
-                          <span className="admin-kpi-pill">Students</span>
-                        </div>
-                        <span className="admin-kpi-label">Total Students</span>
-                        <span className="admin-kpi-val">{overview?.totalStudents ?? 0}</span>
-                        <span className="admin-kpi-sub">
-                          {overview?.activeStudents ?? 0} active accounts
-                        </span>
-                      </div>
+                    <section
+                      id="section-user-management"
+                      ref={usersSectionRef}
+                      className="admin-scroll-section"
+                      style={{ scrollMarginTop: '96px' }}
+                    >
+                      {renderUserAccountsCard()}
+                    </section>
 
-                      <div className="admin-kpi-card">
-                        <div className="admin-kpi-top">
-                          <span className="admin-kpi-icon violet">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                              <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                              <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                              <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                            </svg>
-                          </span>
-                          <span className="admin-kpi-pill">Profiles</span>
-                        </div>
-                        <span className="admin-kpi-label">Active Exam Profiles</span>
-                        <span className="admin-kpi-val">{overview?.activeExamProfiles ?? 0}</span>
-                        <span className="admin-kpi-sub">
-                          Across {overview?.distinctTopicsCount ?? 0} topics & subjects
-                        </span>
-                      </div>
-
-                      <div className="admin-kpi-card">
-                        <div className="admin-kpi-top">
-                          <span className="admin-kpi-icon cyan">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                              <polyline points="14 2 14 8 20 8" />
-                            </svg>
-                          </span>
-                          <span className="admin-kpi-pill">{overview?.readyMaterials ?? 0} Ready</span>
-                        </div>
-                        <span className="admin-kpi-label">Uploaded Materials</span>
-                        <span className="admin-kpi-val">{overview?.uploadedMaterials ?? 0}</span>
-                        <span className="admin-kpi-sub">PDFs & study notes</span>
-                      </div>
-
-                      <div className="admin-kpi-card">
-                        <div className="admin-kpi-top">
-                          <span className="admin-kpi-icon amber">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
-                            </svg>
-                          </span>
-                          <span className="admin-kpi-pill">{overview?.geminiPercent ?? 0}% AI</span>
-                        </div>
-                        <span className="admin-kpi-label">Quizzes Generated</span>
-                        <span className="admin-kpi-val">{overview?.quizzesGenerated ?? 0}</span>
-                        <span className="admin-kpi-sub">
-                          {overview?.geminiPercent ?? 0}% Gemini AI &bull; {overview?.fallbackPercent ?? 0}% fallback
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="admin-split-grid">
-                      {renderQuizReliabilityCard()}
-
-                      <div className="admin-panel-card">
-                        <div className="admin-card-head">
-                          <div>
-                            <h3 className="admin-card-title">AI & Content Governance</h3>
-                            <p className="admin-card-sub">Ethical AI and quality controls</p>
-                          </div>
-                          <span className="admin-shield-badge">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                              <polyline points="9 12 11 14 15 10" />
-                            </svg>
-                          </span>
-                        </div>
-
-                        <div className="admin-gov-list">
-                          <div className="admin-gov-item">
-                            <div className="admin-gov-left">
-                              <span className="admin-gov-dot green" />
-                              <div>
-                                <div className="admin-gov-title">Material grounding verification</div>
-                                <div className="admin-gov-sub">
-                                  {overview?.groundedChecksPassed ?? 0} of {overview?.groundedChecksTotal ?? 0} checks passed
-                                </div>
-                              </div>
-                            </div>
-                            <span className="admin-gov-right">{overview?.groundingRate ?? 100}%</span>
-                          </div>
-
-                          <div className="admin-gov-item">
-                            <div className="admin-gov-left">
-                              <span className={`admin-gov-dot ${(overview?.flaggedMaterials ?? 0) > 0 ? 'amber' : 'green'}`} />
-                              <div>
-                                <div className="admin-gov-title">Unreadable file flags</div>
-                                <div className="admin-gov-sub">
-                                  {overview?.flaggedMaterials ?? 0} materials need review
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="admin-gov-review-btn"
-                              onClick={() => selectTab('materials')}
-                            >
-                              Review
-                            </button>
-                          </div>
-
-                          <div className="admin-gov-item">
-                            <div className="admin-gov-left">
-                              <span className="admin-gov-dot green" />
-                              <div>
-                                <div className="admin-gov-title">Fallback readiness</div>
-                                <div className="admin-gov-sub">
-                                  Local generator verified &bull; Continuity active
-                                </div>
-                              </div>
-                            </div>
-                            <span className="admin-gov-right">Ready</span>
-                          </div>
-
-                          <div className="admin-gov-item">
-                            <div className="admin-gov-left">
-                              <span className="admin-gov-dot indigo" />
-                              <div>
-                                <div className="admin-gov-title">Bias & quality sampling</div>
-                                <div className="admin-gov-sub">Human-in-the-loop audit active</div>
-                              </div>
-                            </div>
-                            <span className="admin-gov-right">On track</span>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="admin-primary-btn"
-                          onClick={() => setShowGovernanceModal(true)}
-                        >
-                          View governance report
-                        </button>
-                      </div>
-                    </div>
-
-                    {renderUserAccountsCard()}
-                    {renderMaterialsCard()}
+                    <section
+                      id="section-study-materials"
+                      ref={materialsSectionRef}
+                      className="admin-scroll-section"
+                      style={{ scrollMarginTop: '96px' }}
+                    >
+                      {renderMaterialsCard()}
+                    </section>
                   </>
                 )}
+              </>
+            ) : (
+              <>
+                <div className="admin-page-head">
+                  <div>
+                    <div className="admin-eyebrow">{pageMeta.eyebrow}</div>
+                    <h1 className="admin-page-title">{pageMeta.title}</h1>
+                    <p className="admin-page-subtitle">{pageMeta.subtitle}</p>
+                  </div>
+                  <span className={`admin-status-pill ${overview?.geminiConfigured === false ? 'warn' : ''}`}>
+                    <span className={`admin-health-dot ${overview?.geminiConfigured === false ? 'warn' : ''}`} />
+                    {overview?.geminiConfigured === false
+                      ? 'Operational (Local fallback ready)'
+                      : 'All systems operational'}
+                  </span>
+                </div>
 
-                {activeTab === 'users' && renderUserAccountsCard()}
-                {activeTab === 'materials' && renderMaterialsCard()}
+                {feedback.message && (
+                  <div className={feedback.type === 'error' ? 'admin-alert-error' : 'admin-alert-success'}>
+                    {feedback.message}
+                  </div>
+                )}
 
                 {activeTab === 'quiz-logs' && (
                   <>
