@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import MaterialPreviewModal from './MaterialPreviewModal';
 import {
   clearAutoPlannedSchedulesApi,
   completeStudyScheduleApi,
@@ -2380,144 +2381,20 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         </div>
       )}
 
-      {calendarPreview && (
-        <div
-          className="study-modal-backdrop"
-          onClick={handleCloseCalendarPreview}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: 'min(920px, 94vw)',
-              height: 'min(86vh, 780px)',
-              backgroundColor: '#ffffff',
-              color: '#1e293b',
-              borderRadius: '16px',
-              border: '1px solid #e2e8f0',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.28)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                padding: '14px 18px',
-                backgroundColor: '#ffffff',
-                borderBottom: '1px solid #e2e8f0',
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <strong style={{ display: 'block', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {calendarPreview.fileName}
-                </strong>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {(calendarPreview.fileType || 'FILE').toUpperCase()}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <a
-                  href={calendarPreviewState.blobUrl || calendarPreview.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(79, 61, 245, 0.3)',
-                    background: 'rgba(79, 61, 245, 0.08)',
-                    color: '#4f3df5',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    textDecoration: 'none',
-                  }}
-                >
-                  Open in new tab
-                </a>
-                <button
-                  type="button"
-                  className="modal-cancel-btn"
-                  style={{ color: '#1e293b', borderColor: '#cbd5e1' }}
-                  onClick={handleCloseCalendarPreview}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-            <div
-              style={{
-                flex: 1,
-                minHeight: 0,
-                backgroundColor: '#f8fafc',
-                color: '#1e293b',
-                display: 'flex',
-                alignItems: 'stretch',
-                justifyContent: 'center',
-                padding: '12px',
-                overflow: 'auto',
-              }}
-            >
-              {calendarPreviewState.loading ? (
-                <p style={{ margin: 'auto', color: '#475569', fontWeight: 600 }}>Loading material preview...</p>
-              ) : calendarPreviewState.error ? (
-                <p style={{ margin: 'auto', color: '#dc2626', fontWeight: 600 }}>{calendarPreviewState.error}</p>
-              ) : String(calendarPreviewState.contentType || '').toLowerCase().startsWith('image/') ? (
-                <img
-                  src={calendarPreviewState.blobUrl}
-                  alt={calendarPreview.fileName}
-                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', margin: 'auto', borderRadius: '8px' }}
-                />
-              ) : String(calendarPreviewState.contentType || '').toLowerCase().startsWith('text/') ? (
-                <pre
-                  style={{
-                    width: '100%',
-                    margin: 0,
-                    padding: '18px 22px',
-                    backgroundColor: '#ffffff',
-                    color: '#1e293b',
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    whiteSpace: 'pre-wrap',
-                    fontFamily: 'inherit',
-                    fontSize: '0.9rem',
-                    lineHeight: 1.6,
-                    overflow: 'auto',
-                  }}
-                >
-                  {calendarPreviewState.textContent}
-                </pre>
-              ) : String(calendarPreviewState.contentType || '').toLowerCase().includes('pdf') ? (
-                <iframe
-                  title={calendarPreview.fileName}
-                  src={calendarPreviewState.blobUrl}
-                  style={{ width: '100%', height: '100%', border: 'none', borderRadius: '8px', backgroundColor: '#ffffff', colorScheme: 'light' }}
-                />
-              ) : (
-                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
-                  <p style={{ margin: '0 0 1rem', color: '#1e293b', fontWeight: 600 }}>
-                    Inline browser preview is not supported for .{calendarPreview.fileType || 'this'} files.
-                  </p>
-                  <a
-                    href={calendarPreviewState.blobUrl || calendarPreview.fileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={calendarPreview.fileName}
-                    className="modal-save-btn"
-                    style={{ display: 'inline-block', textDecoration: 'none' }}
-                  >
-                    Download / Open File
-                  </a>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <MaterialPreviewModal
+        isOpen={Boolean(calendarPreview)}
+        title={calendarPreview?.fileName}
+        subtitle={calendarPreview ? (calendarPreview.fileType || 'FILE').toUpperCase() : ''}
+        courseCode={blockCode}
+        fileType={calendarPreview?.fileType}
+        fileUrl={calendarPreview?.fileUrl || ''}
+        loading={calendarPreviewState.loading}
+        error={calendarPreviewState.error}
+        blobUrl={calendarPreviewState.blobUrl}
+        contentType={calendarPreviewState.contentType}
+        textContent={calendarPreviewState.textContent}
+        onClose={handleCloseCalendarPreview}
+      />
     </div>
   );
 }

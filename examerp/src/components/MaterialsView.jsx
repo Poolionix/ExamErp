@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
+import MaterialPreviewModal from './MaterialPreviewModal';
 import {
   getMaterials,
   getTopics,
@@ -709,24 +710,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         textContent: '',
       });
     }
-  };
-
-  const isInlinePreviewable = (fileType = '', fileName = '', contentType = '') => {
-    const ct = String(contentType || '').toLowerCase();
-    if (ct.includes('pdf') || ct.startsWith('image/') || ct.startsWith('text/')) {
-      return true;
-    }
-    const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
-    return ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'txt', 'md'].includes(ext);
-  };
-
-  const isImageType = (fileType = '', fileName = '', contentType = '') => {
-    const ct = String(contentType || '').toLowerCase();
-    if (ct.startsWith('image/')) {
-      return true;
-    }
-    const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
-    return ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext);
   };
 
   const handleFileSelected = async (e) => {
@@ -1587,95 +1570,20 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         </div>
       )}
 
-      {previewMaterial && (
-        <div
-          className="mat-modal-backdrop"
-          onClick={handleClosePreview}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="mat-preview-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="mat-preview-head">
-              <div style={{ minWidth: 0 }}>
-                <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {previewMaterial.name}
-                </strong>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {previewMaterial.material}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <a
-                  href={previewState.blobUrl || previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mat-view-btn"
-                  style={{ textDecoration: 'none' }}
-                >
-                  Open in new tab
-                </a>
-                <button
-                  type="button"
-                  className="mat-btn-cancel"
-                  onClick={handleClosePreview}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-            <div className="mat-preview-body">
-              {previewState.loading ? (
-                <p style={{ margin: 'auto', color: '#475569', fontWeight: 600 }}>Loading material preview...</p>
-              ) : previewState.error ? (
-                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '460px' }}>
-                  <p style={{ margin: '0 0 1rem', color: '#dc2626', fontWeight: 600 }}>
-                    {previewState.error}
-                  </p>
-                  <a
-                    href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mat-view-btn"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    Try opening directly
-                  </a>
-                </div>
-              ) : isImageType(previewMaterial.fileType, previewMaterial.name, previewState.contentType) ? (
-                <img
-                  src={previewState.blobUrl}
-                  alt={previewMaterial.name}
-                  className="mat-preview-img"
-                />
-              ) : String(previewState.contentType || '').toLowerCase().startsWith('text/') ? (
-                <pre className="mat-preview-text">{previewState.textContent}</pre>
-              ) : isInlinePreviewable(previewMaterial.fileType, previewMaterial.name, previewState.contentType) ? (
-                <iframe
-                  title={previewMaterial.name}
-                  src={previewState.blobUrl}
-                  className="mat-preview-frame"
-                />
-              ) : (
-                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
-                  <p style={{ margin: '0 0 1rem', color: '#1e293b', fontWeight: 600 }}>
-                    Inline browser preview is not supported for .{previewMaterial.fileType || 'this'} files.
-                  </p>
-                  <a
-                    href={previewState.blobUrl || getMaterialViewUrl(previewMaterial.id)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download={previewMaterial.name}
-                    className="mat-btn-confirm"
-                    style={{ display: 'inline-block', textDecoration: 'none' }}
-                  >
-                    Download / Open File
-                  </a>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <MaterialPreviewModal
+        isOpen={Boolean(previewMaterial)}
+        title={previewMaterial?.name}
+        subtitle={previewMaterial?.material}
+        courseCode={previewMaterial?.code}
+        fileType={previewMaterial?.fileType}
+        fileUrl={previewMaterial ? (previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)) : ''}
+        loading={previewState.loading}
+        error={previewState.error}
+        blobUrl={previewState.blobUrl}
+        contentType={previewState.contentType}
+        textContent={previewState.textContent}
+        onClose={handleClosePreview}
+      />
     </div>
   );
 }
