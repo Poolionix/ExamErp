@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getStudentQuizHistory } from '../services/api';
+import { getStudentQuizHistory, getTopics } from '../services/api';
 import { getItemConfidence, subscribeConfidenceUpdates } from '../utils/confidenceStore';
 import { predictExamReadiness } from '../utils/readinessPredictor';
 import {
@@ -236,8 +236,34 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [quizHistory, setQuizHistory] = useState([]);
   const [quizHistoryLoading, setQuizHistoryLoading] = useState(true);
   const [historyFilter, setHistoryFilter] = useState('');
+  const [topicsList, setTopicsList] = useState([]);
 
   const currentUserId = currentUser?.id ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTopics = () => {
+      getTopics(currentUserId || undefined)
+        .then((list) => {
+          if (!cancelled) {
+            setTopicsList(Array.isArray(list) ? list : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTopicsList([]);
+          }
+        });
+    };
+    loadTopics();
+    window.addEventListener('examerp:topic-completion-updated', loadTopics);
+    window.addEventListener('focus', loadTopics);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('examerp:topic-completion-updated', loadTopics);
+      window.removeEventListener('focus', loadTopics);
+    };
+  }, [currentUserId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -421,6 +447,15 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
 
   const topicRows = useMemo(() => {
     void confidenceTick;
+    const topicById = new Map();
+    const topicByName = new Map();
+    topicsList.forEach((t) => {
+      const tid = Number(t?.topicId ?? t?.id);
+      if (tid > 0) topicById.set(tid, t);
+      const tname = String(t?.topicName || '').trim().toLowerCase();
+      if (tname) topicByName.set(tname, t);
+    });
+
     return examList.map((ex, idx) => {
       const id = ex.id ?? ex.materialId ?? idx;
       const conf = getExamConfidence(ex);
@@ -435,26 +470,30 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
           : ex.courseCode && String(ex.courseCode).toUpperCase() !== 'FILE'
           ? ex.courseCode
           : 'MATERIAL');
+      const rawTitle = ex.name || ex.fileName || `Topic ${idx + 1}`;
+      const cleanName = String(rawTitle).replace(/\.[^/.]+$/, '').trim().toLowerCase();
+      const matchedTopic =
+        (ex.topicId != null ? topicById.get(Number(ex.topicId)) : null) ||
+        topicByName.get(cleanName) ||
+        null;
+      const completed = Boolean(ex.completed ?? matchedTopic?.completed);
 
       return {
         id,
-        title: ex.name || ex.fileName || `Topic ${idx + 1}`,
+        title: rawTitle,
         sub: `${code} • ${ex.date || 'Scheduled'}`,
         priorityLabel,
         priorityTone,
         progress: conf,
+        completed,
       };
     });
-  }, [examList, priorityMap, categoryMap, confidenceTick]);
+  }, [examList, priorityMap, categoryMap, confidenceTick, topicsList]);
 
-  const totalConfidence =
-    topicRows.length > 0
-      ? topicRows.reduce((acc, row) => acc + row.progress, 0)
-      : 0;
+  const completedTopicsCount = topicRows.filter((row) => row.completed).length;
+
   const overallReadiness =
-    topicRows.length > 0 ? Math.round(totalConfidence / topicRows.length) : 0;
-
-  const completedTopicsCount = topicRows.filter((row) => row.progress >= 100).length;
+    topicRows.length > 0 ? Math.round((completedTopicsCount * 100) / topicRows.length) : 0;
 
   const todayIso = useMemo(() => toLocalIsoDate(now), [now]);
 
@@ -1916,7 +1955,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
                       <span className="dash-progress-pct">{row.progress}%</span>
                     </div>
                     <span className="dash-status-pill">
-                      {row.progress >= 100 ? 'Completed' : 'In progress'}
+                      {row.completed ? 'Completed' : 'In progress'}
                     </span>
                   </div>
                 ))}

@@ -3,11 +3,13 @@ import {
   clearAutoPlannedSchedulesApi,
   createStudySchedule,
   createStudySchedulesBatch,
+  createTopic,
   deleteStudyScheduleApi,
   getMaterials,
   getStudySchedules,
   getTopics,
   updateStudyScheduleApi,
+  updateTopicCompletion,
 } from '../services/api';
 import { getItemConfidence } from '../utils/confidenceStore';
 import {
@@ -317,6 +319,8 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
   const [blockType, setBlockType] = useState('study-block-card');
   const [planNotice, setPlanNotice] = useState('');
   const [isAutoPlanning, setIsAutoPlanning] = useState(false);
+  const [sessionPromptTopic, setSessionPromptTopic] = useState(null);
+  const [markingSessionTopic, setMarkingSessionTopic] = useState(false);
 
   const syncRemoteData = useCallback(async () => {
     try {
@@ -526,6 +530,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     setBlockEndTime(initialEnd);
     setBlockActivity('review');
     setBlockType('study-block-card');
+    setSessionPromptTopic(null);
     setIsModalOpen(true);
   };
 
@@ -555,7 +560,71 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     setBlockEndTime(end);
     setBlockActivity(ev.activityType || 'review');
     setBlockType(ev.type || 'study-block-card');
+    setSessionPromptTopic(null);
     setIsModalOpen(true);
+  };
+
+  const resolveModalLinkedTopic = () => {
+    for (const s of selectedSources) {
+      if (s.kind === 'topic') {
+        const idNum = Number(String(s.key).replace('topic:', ''));
+        const matched = topics.find((t) => Number(t.topicId ?? t.id) === idNum);
+        if (matched) return matched;
+      }
+      if (s.kind === 'material') {
+        const matId = Number(String(s.key).replace('material:', ''));
+        const mat = materials.find((m) => Number(m.materialId ?? m.id) === matId);
+        if (mat?.topicId != null) {
+          const matched = topics.find((t) => Number(t.topicId ?? t.id) === Number(mat.topicId));
+          if (matched) return matched;
+        }
+      }
+    }
+    const cleanBlockTitle = String(blockTitle || '').trim().toLowerCase();
+    return topics.find((t) => String(t.topicName || '').trim().toLowerCase() === cleanBlockTitle) || null;
+  };
+
+  const handleOpenSessionCompletePrompt = () => {
+    const matched = resolveModalLinkedTopic();
+    const label = matched?.topicName || blockTitle || 'this topic';
+    if (matched?.completed) {
+      setPlanNotice(`"${label}" is already marked as Completed.`);
+      setIsModalOpen(false);
+      setEditingBlockId(null);
+      return;
+    }
+    setSessionPromptTopic({
+      topicId: matched?.topicId ?? matched?.id ?? null,
+      topicName: label,
+    });
+  };
+
+  const handleMarkSessionTopicCompleted = async () => {
+    if (!sessionPromptTopic || markingSessionTopic) return;
+    setMarkingSessionTopic(true);
+    try {
+      let tid = sessionPromptTopic.topicId;
+      if (!tid) {
+        const created = await createTopic({
+          topicName: sessionPromptTopic.topicName,
+          description: blockCode ? `${blockCode} study topic` : 'Study topic',
+          completed: true,
+        });
+        tid = created?.topicId ?? created?.id ?? null;
+      }
+      if (tid) {
+        await updateTopicCompletion(tid, true);
+      }
+      setPlanNotice(`Marked "${sessionPromptTopic.topicName}" as Completed.`);
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
+      setSessionPromptTopic(null);
+      setIsModalOpen(false);
+      setEditingBlockId(null);
+    } catch (err) {
+      setPlanNotice(err.message || 'Failed to mark topic as completed.');
+    } finally {
+      setMarkingSessionTopic(false);
+    }
   };
 
   const handleStartTimeChange = (newStart) => {
@@ -2102,13 +2171,65 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
               </div>
             </div>
 
+            {editingBlockId && sessionPromptTopic && (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  background: 'rgba(79, 61, 245, 0.08)',
+                  border: '1px solid rgba(79, 61, 245, 0.28)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                  marginBottom: '12px',
+                }}
+              >
+                <strong style={{ fontSize: '0.86rem' }}>
+                  Finished studying {sessionPromptTopic.topicName}?
+                </strong>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="modal-save-btn"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    onClick={handleMarkSessionTopicCompleted}
+                    disabled={markingSessionTopic}
+                  >
+                    {markingSessionTopic ? 'Saving...' : 'Mark as Completed'}
+                  </button>
+                  <button
+                    type="button"
+                    className="modal-cancel-btn"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                    onClick={() => setSessionPromptTopic(null)}
+                    disabled={markingSessionTopic}
+                  >
+                    Keep In Progress
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="modal-actions">
+              {editingBlockId && !sessionPromptTopic && (
+                <button
+                  type="button"
+                  className="modal-cancel-btn"
+                  style={{ marginRight: 'auto', borderColor: '#10b981', color: '#059669' }}
+                  onClick={handleOpenSessionCompletePrompt}
+                >
+                  Complete Session
+                </button>
+              )}
               <button
                 type="button"
                 className="modal-cancel-btn"
                 onClick={() => {
                   setIsModalOpen(false);
                   setEditingBlockId(null);
+                  setSessionPromptTopic(null);
                 }}
               >
                 Cancel

@@ -1,7 +1,16 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
-import { getMaterials, createMaterial, createTopic, deleteMaterialApi, getExamProfiles } from '../services/api';
+import {
+  getMaterials,
+  getTopics,
+  createTopic,
+  deleteMaterialApi,
+  getExamProfiles,
+  uploadMaterialFile,
+  getMaterialViewUrl,
+  updateTopicCompletion,
+} from '../services/api';
 import {
   getItemConfidence,
   subscribeConfidenceUpdates,
@@ -340,6 +349,8 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   const [isUploadCategoryModalOpen, setIsUploadCategoryModalOpen] = useState(false);
   const [draftUploadCategory, setDraftUploadCategory] = useState('');
   const [draftUploadPriority, setDraftUploadPriority] = useState('Medium');
+  const [previewMaterial, setPreviewMaterial] = useState(null);
+  const [togglingTopicId, setTogglingTopicId] = useState(null);
   const pendingCategoryRef = useRef('');
   const pendingPriorityRef = useRef('Medium');
   const fileInputRef = useRef(null);
@@ -368,16 +379,23 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   );
 
   const mapMaterialItem = useCallback(
-    (item, fallbackId = Date.now()) => {
+    (item, fallbackId = Date.now(), topicMap = new Map()) => {
       const id = item.materialId ?? item.id ?? fallbackId;
       const confidence = resolveMaterialConfidence({ ...item, id });
       const code = resolveCategoryCode(id, item.courseCode);
       const priority = resolvePriorityLabel(id, confidence, item.priority);
+      const matchedTopic = item.topicId != null ? topicMap.get(Number(item.topicId)) : null;
+      const completed = Boolean(item.completed ?? matchedTopic?.completed);
+      const rawType = String(item.fileType || '').toLowerCase();
       return {
         id,
+        topicId: item.topicId ?? matchedTopic?.topicId ?? null,
+        completed,
         code,
         priority,
         name: item.fileName || item.title || 'Untitled Material',
+        fileType: rawType,
+        fileUrl: item.fileUrl || (id ? getMaterialViewUrl(id) : ''),
         extractedText: item.extractedText || '',
         date: item.uploadedAt
           ? item.uploadedAt.substring(0, 10)
@@ -385,19 +403,25 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'
           }`,
         confidence,
-        status: confidence > 0 ? 'Assessed' : 'In progress',
-        statusClass: 'status-in-progress',
+        status: completed ? 'Completed' : (confidence > 0 ? 'Assessed' : 'In progress'),
+        statusClass: completed ? 'status-completed' : 'status-in-progress',
       };
     },
     [resolveCategoryCode, resolvePriorityLabel]
   );
 
   useEffect(() => {
-    getMaterials()
-      .then((data) => {
+    Promise.all([getMaterials(), getTopics().catch(() => [])])
+      .then(([data, topicList]) => {
         const list = filterItemsByCurrentUser(Array.isArray(data) ? data : []);
+        const topics = filterItemsByCurrentUser(Array.isArray(topicList) ? topicList : []);
+        const topicMap = new Map();
+        topics.forEach((t) => {
+          const tid = Number(t?.topicId ?? t?.id);
+          if (tid > 0) topicMap.set(tid, t);
+        });
         const formattedMaterials = list.map((item, idx) =>
-          mapMaterialItem(item, `mat-${idx}`)
+          mapMaterialItem(item, `mat-${idx}`, topicMap)
         );
         setMaterials(formattedMaterials);
         setLoading(false);
@@ -409,6 +433,32 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   }, [mapMaterialItem]);
 
   useEffect(() => {
+    const syncTopicState = () => {
+      getTopics()
+        .then((topicList) => {
+          const topics = filterItemsByCurrentUser(Array.isArray(topicList) ? topicList : []);
+          const topicMap = new Map();
+          topics.forEach((t) => {
+            const tid = Number(t?.topicId ?? t?.id);
+            if (tid > 0) topicMap.set(tid, t);
+          });
+          setMaterials((prev) =>
+            prev.map((mat) => {
+              const t = mat.topicId != null ? topicMap.get(Number(mat.topicId)) : null;
+              if (!t) return mat;
+              const completed = Boolean(t.completed);
+              return {
+                ...mat,
+                completed,
+                status: completed ? 'Completed' : (mat.confidence > 0 ? 'Assessed' : 'In progress'),
+                statusClass: completed ? 'status-completed' : 'status-in-progress',
+              };
+            })
+          );
+        })
+        .catch(() => {});
+    };
+
     const unsubscribe = subscribeConfidenceUpdates(() => {
       setConfidenceTick((t) => t + 1);
       setMaterials((prev) =>
@@ -417,12 +467,16 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           return {
             ...mat,
             confidence: updatedConf,
-            status: updatedConf > 0 ? 'Assessed' : 'In progress',
+            status: mat.completed ? 'Completed' : (updatedConf > 0 ? 'Assessed' : 'In progress'),
           };
         })
       );
     });
-    return unsubscribe;
+    window.addEventListener('examerp:topic-completion-updated', syncTopicState);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('examerp:topic-completion-updated', syncTopicState);
+    };
   }, []);
 
   const availableCategories = useMemo(() => {
@@ -544,6 +598,62 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     }
   };
 
+  const handleToggleTopicCompleted = async (item) => {
+    if (!item || togglingTopicId) return;
+    const nextCompleted = !item.completed;
+    let topicId = item.topicId;
+
+    setTogglingTopicId(item.id);
+    try {
+      if (!topicId) {
+        const created = await createTopic({
+          topicName: String(item.name || 'Study Topic').replace(/\.[^/.]+$/, ''),
+          description: item.code ? `${item.code} study topic` : 'Study topic',
+          completed: nextCompleted,
+        });
+        topicId = created?.topicId ?? created?.id ?? null;
+      }
+
+      if (topicId) {
+        await updateTopicCompletion(topicId, nextCompleted);
+      }
+
+      setMaterials((prev) =>
+        prev.map((m) =>
+          m.id === item.id
+            ? {
+                ...m,
+                topicId: topicId ?? m.topicId,
+                completed: nextCompleted,
+                status: nextCompleted ? 'Completed' : (m.confidence > 0 ? 'Assessed' : 'In progress'),
+                statusClass: nextCompleted ? 'status-completed' : 'status-in-progress',
+              }
+            : m
+        )
+      );
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
+    } catch (err) {
+      console.error('Failed to update topic completion:', err);
+    } finally {
+      setTogglingTopicId(null);
+    }
+  };
+
+  const handleOpenPreview = (item) => {
+    if (!item?.id) return;
+    setPreviewMaterial(item);
+  };
+
+  const isInlinePreviewable = (fileType = '', fileName = '') => {
+    const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
+    return ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'txt', 'md'].includes(ext);
+  };
+
+  const isImageType = (fileType = '', fileName = '') => {
+    const ext = String(fileType || fileName.split('.').pop() || '').toLowerCase();
+    return ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext);
+  };
+
   const handleFileSelected = async (e) => {
     const files = e.target.files;
     if (files && files.length > 0) {
@@ -606,16 +716,11 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           }
         }
 
-        const newMaterialPayload = {
-          fileName: fileName,
-          fileType: fileExtension,
-          fileSize: fileSize,
-          courseCode: chosenCategory || 'FILE',
+        const savedMaterial = await uploadMaterialFile(uploadedFile, {
           topicId: createdTopicId,
-          extractedText: extractedText,
-        };
-
-        const savedMaterial = await createMaterial(newMaterialPayload);
+          courseCode: chosenCategory || 'FILE',
+          extractedText,
+        });
         const resolvedId = savedMaterial?.materialId ?? savedMaterial?.id ?? Date.now();
 
         if (chosenCategory) {
@@ -936,6 +1041,102 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           border-color: #475569;
         }
 
+        .status-badge.status-completed {
+          background-color: rgba(16, 185, 129, 0.14);
+          color: #059669;
+          border-color: rgba(16, 185, 129, 0.35);
+        }
+        .mat-complete-toggle {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #334155;
+          font-size: 0.72rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+        .mat-complete-toggle:hover {
+          border-color: #4f46e5;
+          color: #4f46e5;
+        }
+        .mat-complete-toggle.is-done {
+          background: rgba(16, 185, 129, 0.14);
+          border-color: rgba(16, 185, 129, 0.45);
+          color: #059669;
+        }
+        .mat-view-btn {
+          padding: 4px 10px;
+          border-radius: 8px;
+          border: 1px solid rgba(79, 61, 245, 0.3);
+          background: rgba(79, 61, 245, 0.08);
+          color: #4f3df5;
+          font-size: 0.74rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .mat-view-btn:hover {
+          background: rgba(79, 61, 245, 0.16);
+        }
+        .topic-link-btn {
+          background: none;
+          border: none;
+          padding: 0;
+          margin: 0;
+          text-align: left;
+          cursor: pointer;
+          color: inherit;
+          font: inherit;
+        }
+        .topic-link-btn:hover .topic-name {
+          color: #4f3df5;
+          text-decoration: underline;
+        }
+        .mat-preview-modal {
+          width: min(920px, 94vw);
+          height: min(86vh, 780px);
+          background: #ffffff;
+          border-radius: 16px;
+          border: 1px solid #e2e8f0;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+        }
+        .mat-preview-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 14px 18px;
+          border-bottom: 1px solid #e2e8f0;
+        }
+        .mat-preview-body {
+          flex: 1;
+          min-height: 0;
+          background: #f8fafc;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 12px;
+        }
+        .mat-preview-frame {
+          width: 100%;
+          height: 100%;
+          border: none;
+          border-radius: 8px;
+          background: #ffffff;
+        }
+        .mat-preview-img {
+          max-width: 100%;
+          max-height: 100%;
+          object-fit: contain;
+          border-radius: 8px;
+        }
         @media (max-width: 768px) {
           .materials-header { flex-direction: column; align-items: stretch; gap: 14px; margin-bottom: 1.25rem; }
           .materials-title { font-size: 1.5rem; }
@@ -959,7 +1160,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         ref={fileInputRef}
         style={{ display: 'none' }}
         onChange={handleFileSelected}
-        accept=".pdf,.doc,.docx,.txt,.ppt,.pptx"
+        accept=".pdf,.doc,.docx,.txt,.md,.ppt,.pptx,.png,.jpg,.jpeg,.webp"
       />
 
       <div className="materials-container">
@@ -1079,10 +1280,15 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                             </option>
                           ))}
                         </select>
-                        <div className="topic-meta-stack">
+                        <button
+                          type="button"
+                          className="topic-link-btn topic-meta-stack"
+                          onClick={() => handleOpenPreview(item)}
+                          title={`View ${item.name}`}
+                        >
                           <span className="topic-name">{item.name}</span>
                           <span className="material-text">{item.material}</span>
-                        </div>
+                        </button>
                       </div>
 
                       <div className="col-priority">
@@ -1112,10 +1318,24 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                         <span className="confidence-percentage">{item.confidence}%</span>
                       </div>
 
-                      <div className="col-status">
-                        <span className="status-badge status-in-progress">
-                          {item.status}
-                        </span>
+                      <div className="col-status" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={`mat-complete-toggle ${item.completed ? 'is-done' : ''}`}
+                          onClick={() => handleToggleTopicCompleted(item)}
+                          disabled={togglingTopicId === item.id}
+                          title={item.completed ? 'Click to mark in progress' : 'Mark topic as completed'}
+                        >
+                          <span>{item.completed ? '✓ Completed' : '○ Mark Completed'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mat-view-btn"
+                          onClick={() => handleOpenPreview(item)}
+                          title={`Preview ${item.name}`}
+                        >
+                          View
+                        </button>
                         <button
                           type="button"
                           className="mat-delete-btn"
@@ -1241,6 +1461,77 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {previewMaterial && (
+        <div
+          className="mat-modal-backdrop"
+          onClick={() => setPreviewMaterial(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="mat-preview-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="mat-preview-head">
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {previewMaterial.name}
+                </strong>
+                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                  {previewMaterial.material}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <a
+                  href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mat-view-btn"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Open in new tab
+                </a>
+                <button
+                  type="button"
+                  className="mat-btn-cancel"
+                  onClick={() => setPreviewMaterial(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="mat-preview-body">
+              {isImageType(previewMaterial.fileType, previewMaterial.name) ? (
+                <img
+                  src={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  alt={previewMaterial.name}
+                  className="mat-preview-img"
+                />
+              ) : isInlinePreviewable(previewMaterial.fileType, previewMaterial.name) ? (
+                <iframe
+                  title={previewMaterial.name}
+                  src={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                  className="mat-preview-frame"
+                />
+              ) : (
+                <div style={{ textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
+                  <p style={{ margin: '0 0 1rem', color: '#334155', fontWeight: 600 }}>
+                    Inline browser preview is not supported for .{previewMaterial.fileType || 'this'} files.
+                  </p>
+                  <a
+                    href={previewMaterial.fileUrl || getMaterialViewUrl(previewMaterial.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download={previewMaterial.name}
+                    className="mat-btn-confirm"
+                    style={{ display: 'inline-block', textDecoration: 'none' }}
+                  >
+                    Download / Open File
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

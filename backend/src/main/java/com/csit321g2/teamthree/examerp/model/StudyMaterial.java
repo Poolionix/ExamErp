@@ -2,6 +2,8 @@ package com.csit321g2.teamthree.examerp.model;
 
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -20,6 +22,11 @@ public class StudyMaterial {
     private String fileName;
     private Long fileSize;
     private String fileType;
+    private String mimeType;
+
+    @JsonIgnore
+    private String storedFilePath;
+
     private LocalDateTime uploadedAt;
     private Long topicId;
     private String courseCode;
@@ -61,6 +68,22 @@ public class StudyMaterial {
 
     public void setFileType(String fileType) {
         this.fileType = fileType;
+    }
+
+    public String getMimeType() {
+        return mimeType;
+    }
+
+    public void setMimeType(String mimeType) {
+        this.mimeType = mimeType;
+    }
+
+    public String getStoredFilePath() {
+        return storedFilePath;
+    }
+
+    public void setStoredFilePath(String storedFilePath) {
+        this.storedFilePath = storedFilePath;
     }
 
     public LocalDateTime getUploadedAt() {
@@ -109,5 +132,9 @@ public class StudyMaterial {
 
     public void setModerationStatus(String moderationStatus) {
         this.moderationStatus = moderationStatus;
+    }
+
+    public String getFileUrl() {
+        return materialId != null ? "/api/materials/" + materialId + "/view" : null;
     }
 }

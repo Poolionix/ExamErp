@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 @Entity
 @Table(name = "topics")
@@ -25,6 +26,9 @@ public class Topic {
     @Column(columnDefinition = "TEXT")
     private String description;
 
+    @Column(nullable = false)
+    private boolean completed = false;
+
     @Column(nullable = true)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -33,6 +37,18 @@ public class Topic {
     @ManyToOne
     @JoinColumn(name = "profile_id", nullable = true)
     private ExamProfile examProfile;
+
+    @Transient
+    private Long materialId;
+
+    @Transient
+    private String fileName;
+
+    @Transient
+    private String fileType;
+
+    @Transient
+    private String fileUrl;
 
     public Long getTopicId() { return topicId; }
     public void setTopicId(Long topicId) { this.topicId = topicId; }
@@ -43,6 +59,9 @@ public class Topic {
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
 
+    public boolean isCompleted() { return completed; }
+    public void setCompleted(boolean completed) { this.completed = completed; }
+
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 
@@ -51,4 +70,16 @@ public class Topic {
 
     public ExamProfile getExamProfile() { return examProfile; }
     public void setExamProfile(ExamProfile examProfile) { this.examProfile = examProfile; }
+
+    public Long getMaterialId() { return materialId; }
+    public void setMaterialId(Long materialId) { this.materialId = materialId; }
+
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+
+    public String getFileType() { return fileType; }
+    public void setFileType(String fileType) { this.fileType = fileType; }
+
+    public String getFileUrl() { return fileUrl; }
+    public void setFileUrl(String fileUrl) { this.fileUrl = fileUrl; }
 }

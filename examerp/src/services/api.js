@@ -241,6 +241,34 @@ export async function createMaterial(materialData, userId = getStoredUserId()) {
   return await response.json();
 }
 
+export async function uploadMaterialFile(
+  file,
+  { userId = getStoredUserId(), topicId = null, courseCode = 'FILE', extractedText = '' } = {}
+) {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (userId) formData.append('userId', String(userId));
+  if (topicId != null) formData.append('topicId', String(topicId));
+  if (courseCode) formData.append('courseCode', courseCode);
+  if (extractedText) formData.append('extractedText', extractedText);
+
+  const response = await fetch(`${API_BASE_URL}/materials/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to upload material file');
+  }
+
+  return await response.json();
+}
+
+export function getMaterialViewUrl(materialId) {
+  return `${API_BASE_URL}/materials/${encodeURIComponent(materialId)}/view`;
+}
+
 export async function deleteMaterialApi(materialId) {
   const response = await fetch(`${API_BASE_URL}/materials/${materialId}`, {
     method: 'DELETE',
@@ -276,6 +304,32 @@ export async function createTopic(topicData, userId = getStoredUserId()) {
     throw new Error('Failed to save topic to backend');
   }
 
+  return await response.json();
+}
+
+export async function updateTopicCompletion(topicId, completed) {
+  const response = await fetch(`${API_BASE_URL}/topics/${encodeURIComponent(topicId)}/completion`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ completed: Boolean(completed) }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to update topic completion');
+  }
+
+  return data;
+}
+
+export async function getDashboardSummary(userId = getStoredUserId()) {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  const response = await fetch(`${API_BASE_URL}/dashboard/summary${query}`);
+  if (!response.ok) {
+    throw new Error('Failed to fetch dashboard summary');
+  }
   return await response.json();
 }
 

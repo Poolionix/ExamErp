@@ -1,9 +1,23 @@
 package com.csit321g2.teamthree.examerp.service;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
+import org.apache.tika.exception.TikaException;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.csit321g2.teamthree.examerp.model.StudyMaterial;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
@@ -11,10 +25,18 @@ import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
 @Service
 public class StudyMaterialService {
 
-    private final StudyMaterialRepository studyMaterialRepository;
+    public record ViewableMaterial(Resource resource, MediaType mediaType, String fileName) {}
 
-    public StudyMaterialService(StudyMaterialRepository studyMaterialRepository) {
+    private static final Path UPLOAD_ROOT = Paths.get("uploads", "materials").toAbsolutePath().normalize();
+
+    private final StudyMaterialRepository studyMaterialRepository;
+    private final MaterialExtractorService extractorService;
+
+    public StudyMaterialService(
+            StudyMaterialRepository studyMaterialRepository,
+            MaterialExtractorService extractorService) {
         this.studyMaterialRepository = studyMaterialRepository;
+        this.extractorService = extractorService;
     }
 
     public List<StudyMaterial> getAllMaterials() {
@@ -43,7 +65,121 @@ public class StudyMaterialService {
         return studyMaterialRepository.save(material);
     }
 
+    public StudyMaterial storeUploadedMaterial(
+            MultipartFile file,
+            Long userId,
+            Long topicId,
+            String courseCode,
+            String clientExtractedText) throws IOException {
+        Files.createDirectories(UPLOAD_ROOT);
+
+        String originalName = file.getOriginalFilename();
+        String safeName = (originalName == null || originalName.isBlank())
+                ? "material"
+                : Paths.get(originalName).getFileName().toString();
+        String sanitized = safeName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        Path destination = UPLOAD_ROOT.resolve(UUID.randomUUID() + "_" + sanitized).normalize();
+
+        Files.copy(file.getInputStream(), destination, StandardCopyOption.REPLACE_EXISTING);
+
+        String resolvedText = clientExtractedText != null ? clientExtractedText.trim() : "";
+        if (resolvedText.isBlank()) {
+            try {
+                String extracted = extractorService.extractText(file);
+                if (extracted != null) {
+                    resolvedText = extracted.trim();
+                }
+            } catch (TikaException ex) {
+                resolvedText = "";
+            }
+        }
+
+        String ext = extractExtension(safeName);
+        String mime = resolveMimeType(file.getContentType(), ext, safeName);
+
+        StudyMaterial material = new StudyMaterial();
+        material.setFileName(safeName);
+        material.setFileSize(file.getSize());
+        material.setFileType(ext.isEmpty() ? "file" : ext);
+        material.setMimeType(mime);
+        material.setStoredFilePath(destination.toString());
+        material.setUploadedAt(LocalDateTime.now());
+        material.setTopicId(topicId);
+        material.setCourseCode(courseCode == null || courseCode.isBlank() ? "FILE" : courseCode.trim().toUpperCase(Locale.ROOT));
+        material.setUserId(userId);
+        material.setExtractedText(resolvedText);
+
+        return saveMaterial(material);
+    }
+
+    public ViewableMaterial loadViewableMaterial(Long id) {
+        StudyMaterial material = getMaterialById(id);
+        if (material == null) {
+            return null;
+        }
+
+        String fileName = material.getFileName() != null && !material.getFileName().isBlank()
+                ? material.getFileName()
+                : "material-" + id;
+
+        if (material.getStoredFilePath() != null && !material.getStoredFilePath().isBlank()) {
+            Path path = Paths.get(material.getStoredFilePath()).toAbsolutePath().normalize();
+            if (Files.exists(path) && Files.isRegularFile(path)) {
+                String mime = resolveMimeType(material.getMimeType(), material.getFileType(), fileName);
+                return new ViewableMaterial(new FileSystemResource(path), MediaType.parseMediaType(mime), fileName);
+            }
+        }
+
+        String fallbackText = material.getExtractedText() != null && !material.getExtractedText().isBlank()
+                ? material.getExtractedText()
+                : "Preview unavailable for this legacy upload. Re-upload the file to view the original document inline.";
+        byte[] bytes = fallbackText.getBytes(StandardCharsets.UTF_8);
+        return new ViewableMaterial(
+                new ByteArrayResource(bytes),
+                new MediaType("text", "plain", StandardCharsets.UTF_8),
+                fileName + ".txt");
+    }
+
     public void deleteMaterial(Long id) {
+        StudyMaterial existing = getMaterialById(id);
+        if (existing != null && existing.getStoredFilePath() != null && !existing.getStoredFilePath().isBlank()) {
+            try {
+                Files.deleteIfExists(Paths.get(existing.getStoredFilePath()));
+            } catch (IOException ex) {
+                voidIgnore(ex);
+            }
+        }
         studyMaterialRepository.deleteById(id);
+    }
+
+    private void voidIgnore(Exception ignored) {
+    }
+
+    private String extractExtension(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        if (dot >= 0 && dot < fileName.length() - 1) {
+            return fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+        }
+        return "";
+    }
+
+    private String resolveMimeType(String rawMime, String ext, String fileName) {
+        String normalizedExt = (ext == null || ext.isBlank()) ? extractExtension(fileName) : ext.toLowerCase(Locale.ROOT);
+        if (rawMime != null && !rawMime.isBlank() && !"application/octet-stream".equalsIgnoreCase(rawMime.trim())) {
+            return rawMime.trim();
+        }
+        return switch (normalizedExt) {
+            case "pdf" -> MediaType.APPLICATION_PDF_VALUE;
+            case "png" -> MediaType.IMAGE_PNG_VALUE;
+            case "jpg", "jpeg" -> MediaType.IMAGE_JPEG_VALUE;
+            case "gif" -> MediaType.IMAGE_GIF_VALUE;
+            case "webp" -> "image/webp";
+            case "txt", "md" -> MediaType.TEXT_PLAIN_VALUE;
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "doc" -> "application/msword";
+            case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "ppt" -> "application/vnd.ms-powerpoint";
+            default -> MediaType.APPLICATION_OCTET_STREAM_VALUE;
+        };
     }
 }

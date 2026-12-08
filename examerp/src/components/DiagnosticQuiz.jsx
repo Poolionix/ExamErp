@@ -1,5 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { generateQuizFromFile, generateQuizFromMaterial } from '../services/api';
+import {
+  createTopic,
+  generateQuizFromFile,
+  generateQuizFromMaterial,
+  getTopics,
+  updateTopicCompletion,
+} from '../services/api';
 import {
   getItemConfidence,
   recordQuizConfidence,
@@ -132,6 +138,10 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const [userAnswers, setUserAnswers] = useState({});
   const [secondsLeft, setSecondsLeft] = useState(null);
   const [timedOut, setTimedOut] = useState(false);
+  const [linkedTopic, setLinkedTopic] = useState(null);
+  const [promptDismissed, setPromptDismissed] = useState(false);
+  const [markingTopicComplete, setMarkingTopicComplete] = useState(false);
+  const [topicMarkedNotice, setTopicMarkedNotice] = useState('');
 
   const userAnswersRef = useRef({});
   const finishQuizRef = useRef(null);
@@ -212,6 +222,8 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
     setQuizError('');
     setTimedOut(false);
     setSecondsLeft(null);
+    setPromptDismissed(false);
+    setTopicMarkedNotice('');
   };
 
   const activateQuizSession = (nextQuestions, sourceValue = 'LOCAL_FALLBACK') => {
@@ -224,6 +236,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
 
   const handleSelectTopic = (exam) => {
     setSelectedTopic(exam);
+    setLinkedTopic(null);
     resetSessionStates();
     setViewState('config');
   };
@@ -308,6 +321,69 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
       activateQuizSession(FALLBACK_QUESTIONS, 'LOCAL_FALLBACK');
     } finally {
       setLoadingQuiz(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewState !== 'summary' || !selectedTopic) return undefined;
+    let cancelled = false;
+    getTopics()
+      .then((list) => {
+        if (cancelled) return;
+        const topics = Array.isArray(list) ? list : [];
+        const targetMatId = Number(selectedTopic?.materialId ?? selectedTopic?.id);
+        const targetTopicId = Number(selectedTopic?.topicId);
+        const cleanTitle = String(selectedTopic?.name || selectedTopic?.fileName || '')
+          .replace(/\.[^/.]+$/, '')
+          .trim()
+          .toLowerCase();
+
+        const matched =
+          topics.find((t) => targetTopicId > 0 && Number(t.topicId) === targetTopicId) ||
+          topics.find((t) => targetMatId > 0 && Number(t.materialId) === targetMatId) ||
+          topics.find((t) => cleanTitle && String(t.topicName || '').trim().toLowerCase() === cleanTitle) ||
+          null;
+        setLinkedTopic(matched);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedTopic(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewState, selectedTopic]);
+
+  const handleMarkTopicCompletedFromQuiz = async () => {
+    if (markingTopicComplete) return;
+    setMarkingTopicComplete(true);
+    try {
+      let targetTopicId = linkedTopic?.topicId ?? selectedTopic?.topicId ?? null;
+      const topicTitle = String(
+        linkedTopic?.topicName || selectedTopic?.name || selectedTopic?.fileName || 'Study Topic'
+      ).replace(/\.[^/.]+$/, '');
+
+      if (!targetTopicId) {
+        const created = await createTopic({
+          topicName: topicTitle,
+          description: selectedTopic?.code ? `${selectedTopic.code} study topic` : 'Study topic',
+          completed: true,
+        });
+        targetTopicId = created?.topicId ?? created?.id ?? null;
+      }
+
+      if (targetTopicId) {
+        const updated = await updateTopicCompletion(targetTopicId, true);
+        setLinkedTopic(updated);
+      } else {
+        setLinkedTopic((prev) => ({ ...(prev || {}), topicName: topicTitle, completed: true }));
+      }
+
+      setTopicMarkedNotice(`Marked "${topicTitle}" as completed.`);
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
+    } catch (err) {
+      console.error('Failed to mark topic completed:', err);
+    } finally {
+      setMarkingTopicComplete(false);
     }
   };
 
@@ -506,6 +582,62 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
         </div>
 
         <div className="quiz-card-box quiz-summary-list">
+          {!promptDismissed && !linkedTopic?.completed && !topicMarkedNotice && (
+            <div
+              className="quiz-warning-banner"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+                background: 'rgba(79, 61, 245, 0.08)',
+                borderColor: 'rgba(79, 61, 245, 0.28)',
+                color: 'inherit',
+                marginBottom: '1rem',
+              }}
+            >
+              <div>
+                <strong>
+                  Finished studying{' '}
+                  {String(
+                    linkedTopic?.topicName || selectedTopic?.name || selectedTopic?.fileName || 'this topic'
+                  ).replace(/\.[^/.]+$/, '')}
+                  ?
+                </strong>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="next-question-btn"
+                  style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+                  onClick={handleMarkTopicCompletedFromQuiz}
+                  disabled={markingTopicComplete}
+                >
+                  {markingTopicComplete ? 'Saving...' : 'Mark as Completed'}
+                </button>
+                <button
+                  type="button"
+                  className="config-back-btn"
+                  style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+                  onClick={() => setPromptDismissed(true)}
+                  disabled={markingTopicComplete}
+                >
+                  Keep In Progress
+                </button>
+              </div>
+            </div>
+          )}
+
+          {topicMarkedNotice && (
+            <div
+              className="quiz-feedback-banner is-correct"
+              style={{ marginBottom: '1rem' }}
+            >
+              <strong>{topicMarkedNotice}</strong>
+            </div>
+          )}
+
           {questions.map((q, idx) => {
             const picked = userAnswers[q.id] || '';
             const correct = isAnswerCorrect(picked, q.answer);
