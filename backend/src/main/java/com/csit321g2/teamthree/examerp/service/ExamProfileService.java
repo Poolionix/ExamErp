@@ -7,20 +7,25 @@ import org.springframework.stereotype.Service;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
 import com.csit321g2.teamthree.examerp.model.QuizAttempt;
+import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
 import com.csit321g2.teamthree.examerp.repository.QuizAttemptRepository;
+import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 
 @Service
 public class ExamProfileService {
 
     private final ExamProfileRepository examProfileRepository;
     private final QuizAttemptRepository quizAttemptRepository;
+    private final TopicRepository topicRepository;
 
     public ExamProfileService(
             ExamProfileRepository examProfileRepository,
-            QuizAttemptRepository quizAttemptRepository) {
+            QuizAttemptRepository quizAttemptRepository,
+            TopicRepository topicRepository) {
         this.examProfileRepository = examProfileRepository;
         this.quizAttemptRepository = quizAttemptRepository;
+        this.topicRepository = topicRepository;
     }
 
     public List<ExamProfile> getAllExamProfiles() {
@@ -63,6 +68,13 @@ public class ExamProfileService {
                 attempt.setExamProfile(null);
             }
             quizAttemptRepository.saveAll(linkedAttempts);
+        }
+        List<Topic> linkedTopics = topicRepository.findByExamProfile_ProfileId(id);
+        if (!linkedTopics.isEmpty()) {
+            for (Topic topic : linkedTopics) {
+                topic.setExamProfile(null);
+            }
+            topicRepository.saveAll(linkedTopics);
         }
         examProfileRepository.deleteById(id);
     }
