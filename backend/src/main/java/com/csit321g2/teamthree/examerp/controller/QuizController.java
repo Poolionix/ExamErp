@@ -1,6 +1,9 @@
 package com.csit321g2.teamthree.examerp.controller;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -104,13 +107,29 @@ public class QuizController {
             }
 
             String text = material.getExtractedText();
-            if (text == null || text.isBlank()) {
+            boolean isPdf = isPdfFile(material.getFileName(), material.getMimeType());
+            byte[] pdfBytes = null;
+            if (isPdf && (text == null || text.trim().length() < 40)
+                    && material.getStoredFilePath() != null && !material.getStoredFilePath().isBlank()) {
+                Path storedPath = Paths.get(material.getStoredFilePath()).toAbsolutePath().normalize();
+                if (Files.exists(storedPath) && Files.isRegularFile(storedPath)) {
+                    try {
+                        pdfBytes = Files.readAllBytes(storedPath);
+                        log.info("Stored PDF '{}' has {} extracted chars; attaching PDF inline_data for Gemini.",
+                                material.getFileName(), text == null ? 0 : text.trim().length());
+                    } catch (IOException ioEx) {
+                        log.warn("Failed to read stored PDF '{}': {}", storedPath, ioEx.getMessage());
+                    }
+                }
+            }
+
+            if ((text == null || text.isBlank()) && (pdfBytes == null || pdfBytes.length == 0)) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("message", "No readable text found in this study material."));
             }
 
             return ResponseEntity.ok(
-                    buildQuizResponse(material.getFileName(), material.getMaterialId(), text, null, clampQuestionCount(numQuestions), difficulty));
+                    buildQuizResponse(material.getFileName(), material.getMaterialId(), text, pdfBytes, clampQuestionCount(numQuestions), difficulty));
         } catch (DataAccessException | IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Quiz generation failed: " + e.getMessage()));

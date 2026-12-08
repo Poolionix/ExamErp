@@ -71,7 +71,8 @@ public class QuizGeneratorService {
     private static final List<String> DEFAULT_FREE_MODELS = List.of(
             "gemini-3.5-flash-lite",
             "gemini-flash-lite-latest",
-            "gemini-3.6-flash"
+            "gemini-flash-latest",
+            "gemini-3.1-flash-lite-preview"
     );
 
     private static final Set<String> STOP_WORDS = Set.of(
