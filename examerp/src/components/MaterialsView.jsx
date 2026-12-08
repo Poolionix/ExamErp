@@ -813,11 +813,13 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
 
         const finalItem = {
           ...newMaterialItem,
+          topicId: savedMaterial?.topicId ?? createdTopicId ?? null,
           code: chosenCategory,
           priority: chosenPriority,
           rawFile: uploadedFile,
         };
         setMaterials((prev) => [finalItem, ...prev]);
+        window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
 
         if (onAddMaterial) {
           onAddMaterial(finalItem);

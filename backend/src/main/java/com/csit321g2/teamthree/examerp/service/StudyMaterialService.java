@@ -20,7 +20,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.csit321g2.teamthree.examerp.model.StudyMaterial;
+import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
+import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 
 @Service
 public class StudyMaterialService {
@@ -30,12 +32,15 @@ public class StudyMaterialService {
     private static final Path UPLOAD_ROOT = Paths.get("uploads", "materials").toAbsolutePath().normalize();
 
     private final StudyMaterialRepository studyMaterialRepository;
+    private final TopicRepository topicRepository;
     private final MaterialExtractorService extractorService;
 
     public StudyMaterialService(
             StudyMaterialRepository studyMaterialRepository,
+            TopicRepository topicRepository,
             MaterialExtractorService extractorService) {
         this.studyMaterialRepository = studyMaterialRepository;
+        this.topicRepository = topicRepository;
         this.extractorService = extractorService;
     }
 
@@ -61,6 +66,23 @@ public class StudyMaterialService {
         if (material.getModerationStatus() == null || material.getModerationStatus().isBlank()) {
             boolean ready = material.getExtractedText() != null && material.getExtractedText().trim().length() >= 25;
             material.setModerationStatus(ready ? "Approved" : "Flagged for review");
+        }
+        if (material.getTopicId() == null) {
+            String rawName = material.getFileName() != null ? material.getFileName().trim() : "Study Topic";
+            String cleanTopicTitle = rawName.replaceFirst("\\.[^/.]+$", "").trim();
+            if (cleanTopicTitle.isEmpty()) {
+                cleanTopicTitle = "Study Topic";
+            }
+            Topic autoTopic = new Topic();
+            autoTopic.setTopicName(cleanTopicTitle);
+            String course = material.getCourseCode();
+            autoTopic.setDescription(course != null && !course.isBlank() && !"FILE".equalsIgnoreCase(course)
+                    ? course.trim().toUpperCase(Locale.ROOT) + " study topic"
+                    : "Uploaded study topic");
+            autoTopic.setCompleted(false);
+            autoTopic.setUserId(material.getUserId());
+            Topic savedTopic = topicRepository.save(autoTopic);
+            material.setTopicId(savedTopic.getTopicId());
         }
         return studyMaterialRepository.save(material);
     }

@@ -154,12 +154,88 @@ public class StudyScheduleService {
         return enrichSingle(studyScheduleRepository.save(existing));
     }
 
+    @Transactional
     public boolean deleteSchedule(Long scheduleId) {
-        if (scheduleId == null || !studyScheduleRepository.existsById(scheduleId)) {
+        if (scheduleId == null) {
             return false;
         }
+        StudySchedule existing = studyScheduleRepository.findById(scheduleId).orElse(null);
+        if (existing == null) {
+            return false;
+        }
+
+        Long uid = existing.getUserId();
+        List<StudyMaterial> materials = uid != null
+                ? studyMaterialRepository.findByUserId(uid)
+                : studyMaterialRepository.findAll();
+        List<Topic> topics = uid != null
+                ? topicRepository.findByUserId(uid)
+                : topicRepository.findAll();
+
+        applyLinkedMetadata(existing, materials, topics);
+        Long linkedTopicId = existing.getTopicId();
+
         studyScheduleRepository.deleteById(scheduleId);
+
+        if (linkedTopicId != null) {
+            topicRepository.findById(linkedTopicId).ifPresent((topic) -> {
+                if (topic.isCompleted() && !topicHasAnySession(topic, materials)) {
+                    topic.setCompleted(false);
+                    topicRepository.save(topic);
+                }
+            });
+        }
         return true;
+    }
+
+    private boolean topicHasAnySession(Topic topic, List<StudyMaterial> materials) {
+        List<StudySchedule> remaining = topic.getUserId() != null
+                ? studyScheduleRepository.findByUserId(topic.getUserId())
+                : studyScheduleRepository.findAll();
+        if (remaining.isEmpty()) {
+            return false;
+        }
+
+        Long linkedMatId = null;
+        String linkedFileName = null;
+        for (StudyMaterial m : materials) {
+            if (topic.getTopicId().equals(m.getTopicId())) {
+                linkedMatId = m.getMaterialId();
+                linkedFileName = m.getFileName();
+                break;
+            }
+        }
+
+        String topicKey = "\"topic:" + topic.getTopicId() + "\"";
+        String materialKey = linkedMatId != null ? "\"material:" + linkedMatId + "\"" : null;
+        String cleanTopicName = topic.getTopicName() == null
+                ? ""
+                : topic.getTopicName().trim().toLowerCase(Locale.ROOT);
+        String cleanFileName = linkedFileName == null
+                ? ""
+                : linkedFileName.replaceFirst("\\.[^/.]+$", "").trim().toLowerCase(Locale.ROOT);
+
+        for (StudySchedule schedule : remaining) {
+            String sourcesJson = schedule.getSourcesJson();
+            if (sourcesJson != null) {
+                if (sourcesJson.contains(topicKey)) {
+                    return true;
+                }
+                if (materialKey != null && sourcesJson.contains(materialKey)) {
+                    return true;
+                }
+            }
+            String schedTitle = schedule.getTitle() == null
+                    ? ""
+                    : schedule.getTitle().trim().toLowerCase(Locale.ROOT);
+            if (!cleanTopicName.isEmpty() && schedTitle.contains(cleanTopicName)) {
+                return true;
+            }
+            if (!cleanFileName.isEmpty() && schedTitle.contains(cleanFileName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Transactional

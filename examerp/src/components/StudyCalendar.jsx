@@ -890,6 +890,8 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       }
       setCustomBlocks((prev) => prev.filter((item) => item.id !== id));
       setPlanNotice('');
+      syncRemoteData();
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
     } catch (err) {
       setPlanNotice(err.message || 'Failed to delete study block from database.');
     }
