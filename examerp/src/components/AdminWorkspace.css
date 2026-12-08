@@ -20,20 +20,21 @@
   min-width: 260px;
   height: 100vh;
   height: 100dvh;
-  background-color: #221d52;
+  background-color: #262669;
   color: #ffffff;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   flex-direction: column;
-  padding: 1.4rem 1.15rem;
+  padding: 1.5rem 1.25rem;
   box-sizing: border-box;
   overflow-y: auto;
   flex-shrink: 0;
-  transition: transform 0.25s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.25s ease;
 }
 
 .admin-layout.dark .admin-sidebar {
-  background-color: #0d1224;
+  background-color: #0b1020;
+  color: #f8fafc;
   border-right-color: #1e293b;
 }
 
@@ -46,8 +47,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 1.75rem;
-  padding: 0.25rem;
+  margin-bottom: 2rem;
+  padding: 0.5rem 0;
 }
 
 .admin-brand-left {
@@ -57,33 +58,35 @@
 }
 
 .admin-brand-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  background: linear-gradient(135deg, #5b4cf5 0%, #4f3df5 100%);
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #5b52f7 0%, #4338ca 100%);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 16px rgba(79, 61, 245, 0.4);
+  box-shadow: 0 8px 20px rgba(79, 70, 229, 0.35);
   flex-shrink: 0;
 }
 
 .admin-brand-title {
   margin: 0;
-  font-size: 1.15rem;
-  font-weight: 800;
+  font-size: 1.25rem;
+  font-weight: 700;
   color: #ffffff;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 
 .admin-brand-sub {
   display: block;
   margin-top: 2px;
-  font-size: 0.65rem;
+  font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #a5b4fc;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .admin-sidebar-close {
@@ -111,35 +114,60 @@
 .admin-nav-links {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .admin-nav-item {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 0.72rem 0.9rem;
+  gap: 14px;
+  padding: 0.85rem 1.15rem;
   border-radius: 12px;
   background: transparent;
   border: none;
-  color: rgba(226, 232, 240, 0.8);
-  font-size: 0.9rem;
+  outline: none;
+  color: #ffffff;
+  font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
   text-align: left;
-  transition: background-color 0.18s ease, color 0.18s ease;
+  transition: all 0.2s ease;
+  box-sizing: border-box;
+}
+
+.admin-nav-item svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  color: #ffffff;
+  stroke: #ffffff;
 }
 
 .admin-nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.14);
   color: #ffffff;
 }
 
 .admin-nav-item.active {
-  background: linear-gradient(135deg, #5b4cf5 0%, #4f3df5 100%);
+  background-color: #eef2ff;
+  color: #4f46e5;
+  box-shadow: none;
+}
+
+.admin-nav-item.active svg {
+  color: #4f46e5;
+  stroke: #4f46e5;
+}
+
+.admin-layout.dark .admin-nav-item.active {
+  background-color: #171c36;
   color: #ffffff;
-  box-shadow: 0 6px 18px rgba(79, 61, 245, 0.35);
+}
+
+.admin-layout.dark .admin-nav-item.active svg {
+  color: #ffffff;
+  stroke: #ffffff;
 }
 
 .admin-sidebar-bottom {
@@ -147,7 +175,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .admin-health-card {
@@ -189,19 +218,22 @@
 .admin-signout-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0.65rem 0.85rem;
-  border-radius: 10px;
-  background: transparent;
-  border: none;
-  color: rgba(226, 232, 240, 0.85);
-  font-size: 0.9rem;
+  gap: 14px;
+  padding: 0.85rem 1.15rem;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  color: #fecaca;
+  font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
+  width: 100%;
+  box-sizing: border-box;
+  transition: all 0.2s ease;
 }
 
 .admin-signout-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(239, 68, 68, 0.24);
   color: #ffffff;
 }
 
