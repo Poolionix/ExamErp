@@ -1147,19 +1147,13 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
 
     setIsAutoPlanning(true);
     try {
-      if (userId) {
-        await clearAutoPlannedSchedulesApi(userId, weekStartIso, weekEndIso);
-      } else {
-        await Promise.all(
-          toRemove
-            .filter((ev) => ev?.scheduleId != null)
-            .map((ev) => deleteStudyScheduleApi(ev.scheduleId))
-        );
-      }
+      await clearAutoPlannedSchedulesApi(userId, weekStartIso, weekEndIso);
 
       setCustomBlocks((prev) =>
         prev.filter((ev) => !(weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)))
       );
+      await syncRemoteData();
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
       setPlanNotice(
         `Cleared ${toRemove.length} auto-planned study ${toRemove.length === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`
       );
