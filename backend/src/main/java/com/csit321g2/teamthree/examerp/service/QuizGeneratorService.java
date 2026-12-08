@@ -11,6 +11,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -37,7 +44,7 @@ public class QuizGeneratorService {
     public record QuizGenerationResult(JsonNode quizJson, boolean fallback) {}
 
     private static final Logger log = LoggerFactory.getLogger(QuizGeneratorService.class);
-    private static final int MAX_TEXT_LENGTH = 8000;
+    private static final int MAX_TEXT_LENGTH = 4500;
     private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9'-]{3,}");
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private static final Pattern SENTENCE_SPLIT_PATTERN = Pattern.compile("(?<=[.!?])\\s+");
@@ -47,8 +54,6 @@ public class QuizGeneratorService {
     private static final List<String> DEFAULT_FREE_MODELS = List.of(
             "gemini-3.5-flash-lite",
             "gemini-flash-lite-latest",
-            "gemini-3.1-flash-lite",
-            "gemini-3.5-flash",
             "gemini-3.6-flash"
     );
 
@@ -80,8 +85,8 @@ public class QuizGeneratorService {
 
     public QuizGeneratorService() {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(5));
-        requestFactory.setReadTimeout(Duration.ofSeconds(20));
+        requestFactory.setConnectTimeout(Duration.ofSeconds(4));
+        requestFactory.setReadTimeout(Duration.ofSeconds(12));
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .build();
@@ -244,68 +249,102 @@ public class QuizGeneratorService {
         );
 
         List<String> candidateModels = buildCandidateModels();
-        RuntimeException lastException = null;
+        ExecutorService executor = Executors.newFixedThreadPool(candidateModels.size());
+        CompletionService<JsonNode> completionService = new ExecutorCompletionService<>(executor);
+        List<Future<JsonNode>> futures = new ArrayList<>(candidateModels.size());
 
         for (String targetModel : candidateModels) {
-            try {
-                byte[] rawBytes = restClient.post()
-                        .uri(uriBuilder -> uriBuilder
-                                .scheme("https")
-                                .host("generativelanguage.googleapis.com")
-                                .path("/v1beta/models/{model}:generateContent")
-                                .queryParam("key", apiKey)
-                                .build(targetModel))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .body(requestBody)
-                        .retrieve()
-                        .body(byte[].class);
+            futures.add(completionService.submit(() -> invokeSingleModel(targetModel, requestBody)));
+        }
 
-                String rawResponse = decodeResponseBytes(rawBytes);
-                if (rawResponse.isBlank()) {
-                    throw new IllegalStateException("Empty response from Gemini API");
-                }
+        RuntimeException lastException = null;
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(13);
 
-                JsonNode root = objectMapper.readTree(rawResponse);
-                String text = root.path("candidates")
-                        .path(0)
-                        .path("content")
-                        .path("parts")
-                        .path(0)
-                        .path("text")
-                        .asText("");
-
-                if (text.isBlank()) {
-                    throw new IllegalStateException("No candidate text returned by " + targetModel);
+        try {
+            for (int i = 0; i < futures.size(); i++) {
+                long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+                Future<JsonNode> completed = completionService.poll(remainingMs, TimeUnit.MILLISECONDS);
+                if (completed == null) {
+                    lastException = new IllegalStateException("Gemini API timed out");
+                    break;
                 }
-
-                JsonNode parsedQuiz = parseGeminiJson(text);
-                JsonNode questionsNode = parsedQuiz.path("questions");
-                if (!questionsNode.isArray() || questionsNode.isEmpty()) {
-                    throw new IllegalStateException("No questions returned by " + targetModel);
+                try {
+                    JsonNode result = completed.get();
+                    if (result != null) {
+                        return result;
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause();
+                    lastException = cause instanceof RuntimeException
+                            ? (RuntimeException) cause
+                            : new IllegalStateException(cause != null ? cause.getMessage() : "Gemini request failed", cause);
                 }
-                return parsedQuiz;
-            } catch (RestClientResponseException ex) {
-                lastException = ex;
-                int status = ex.getStatusCode().value();
-                if (status == 503 || status == 500 || status == 502 || status == 504 || status == 429 || status == 404 || status == 400) {
-                    log.warn("Model {} failed with HTTP {}, trying next Gemini model...", targetModel, status);
-                    continue;
-                }
-                throw ex;
-            } catch (RestClientException | IllegalStateException ex) {
-                lastException = ex;
-                log.warn("Model {} request failed ({}), trying next Gemini model...", targetModel, ex.getMessage());
-            } catch (JsonProcessingException ex) {
-                lastException = new IllegalStateException("Invalid JSON from " + targetModel, ex);
-                log.warn("Model {} returned unparseable JSON, trying next Gemini model...", targetModel);
             }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for Gemini quiz response", ex);
+        } finally {
+            for (Future<JsonNode> future : futures) {
+                future.cancel(true);
+            }
+            executor.shutdownNow();
         }
 
         if (lastException != null) {
             throw lastException;
         }
         throw new IllegalStateException("Exhausted Gemini retries");
+    }
+
+    private JsonNode invokeSingleModel(String targetModel, Map<String, Object> requestBody) {
+        try {
+            byte[] rawBytes = restClient.post()
+                    .uri(uriBuilder -> uriBuilder
+                            .scheme("https")
+                            .host("generativelanguage.googleapis.com")
+                            .path("/v1beta/models/{model}:generateContent")
+                            .queryParam("key", apiKey)
+                            .build(targetModel))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(requestBody)
+                    .retrieve()
+                    .body(byte[].class);
+
+            String rawResponse = decodeResponseBytes(rawBytes);
+            if (rawResponse.isBlank()) {
+                throw new IllegalStateException("Empty response from Gemini API");
+            }
+
+            JsonNode root = objectMapper.readTree(rawResponse);
+            String text = root.path("candidates")
+                    .path(0)
+                    .path("content")
+                    .path("parts")
+                    .path(0)
+                    .path("text")
+                    .asText("");
+
+            if (text.isBlank()) {
+                throw new IllegalStateException("No candidate text returned by " + targetModel);
+            }
+
+            JsonNode parsedQuiz = parseGeminiJson(text);
+            JsonNode questionsNode = parsedQuiz.path("questions");
+            if (!questionsNode.isArray() || questionsNode.isEmpty()) {
+                throw new IllegalStateException("No questions returned by " + targetModel);
+            }
+            return parsedQuiz;
+        } catch (RestClientResponseException ex) {
+            log.warn("Model {} failed with HTTP {}", targetModel, ex.getStatusCode().value());
+            throw ex;
+        } catch (RestClientException | IllegalStateException ex) {
+            log.warn("Model {} request failed: {}", targetModel, ex.getMessage());
+            throw ex;
+        } catch (JsonProcessingException ex) {
+            log.warn("Model {} returned unparseable JSON", targetModel);
+            throw new IllegalStateException("Invalid JSON from " + targetModel, ex);
+        }
     }
 
     private JsonNode parseGeminiJson(String jsonText) throws JsonProcessingException {
