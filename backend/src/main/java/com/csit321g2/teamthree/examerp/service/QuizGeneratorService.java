@@ -7,7 +7,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -358,7 +357,8 @@ public class QuizGeneratorService {
             }
 
             try {
-                for (int i = 0; i < futures.size(); i++) {
+                int remainingTasks = futures.size();
+                while (remainingTasks-- > 0) {
                     long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
                     Future<JsonNode> completed = completionService.poll(remainingMs, TimeUnit.MILLISECONDS);
                     if (completed == null) {
