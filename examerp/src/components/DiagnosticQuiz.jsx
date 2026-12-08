@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   createTopic,
   generateQuizFromFile,
   generateQuizFromMaterial,
+  getStudentQuizHistory,
   getTopics,
   updateTopicCompletion,
 } from '../services/api';
@@ -11,7 +12,29 @@ import {
   recordQuizConfidence,
   subscribeConfidenceUpdates,
 } from '../utils/confidenceStore';
+import { getStoredUserId, readUserJson } from '../utils/userStorage';
 import './DiagnosticQuiz.css';
+
+const TOPIC_CATEGORIES_STORAGE_KEY = 'examerp_topic_categories_v1';
+
+function formatAttemptDateTime(isoValue) {
+  if (!isoValue) return 'Just now';
+  const parsed = new Date(isoValue);
+  if (Number.isNaN(parsed.getTime())) return String(isoValue);
+  return parsed.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function resolveScoreTone(pct) {
+  if (pct >= 80) return 'high';
+  if (pct >= 50) return 'mid';
+  return 'low';
+}
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -142,6 +165,10 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [markingTopicComplete, setMarkingTopicComplete] = useState(false);
   const [topicMarkedNotice, setTopicMarkedNotice] = useState('');
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [quizHistory, setQuizHistory] = useState([]);
+  const [quizHistoryLoading, setQuizHistoryLoading] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState('');
 
   const userAnswersRef = useRef({});
   const finishQuizRef = useRef(null);
@@ -152,6 +179,68 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
     });
     return unsubscribe;
   }, []);
+
+  const loadQuizHistory = useCallback(() => {
+    const uid = getStoredUserId();
+    if (!uid) {
+      setQuizHistory([]);
+      setQuizHistoryLoading(false);
+      return;
+    }
+    setQuizHistoryLoading(true);
+    getStudentQuizHistory({}, uid)
+      .then((rows) => {
+        setQuizHistory(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        setQuizHistory([]);
+      })
+      .finally(() => {
+        setQuizHistoryLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isHistoryOpen) return undefined;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setIsHistoryOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    window.addEventListener('examerp:quiz-history-updated', loadQuizHistory);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('examerp:quiz-history-updated', loadQuizHistory);
+    };
+  }, [isHistoryOpen, loadQuizHistory]);
+
+  const filteredQuizHistory = useMemo(() => {
+    const q = historyFilter.trim().toLowerCase();
+    if (!q) return quizHistory;
+    const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
+    return quizHistory.filter((item) => {
+      const matKey = item?.materialId != null ? String(item.materialId) : '';
+      const mappedCat = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey)
+        ? String(categoryMap[matKey] || '')
+        : String(item?.examProfileLabel || '');
+      const topicText = String(item?.topicTitle || '').toLowerCase();
+      return mappedCat.toLowerCase().includes(q) || topicText.includes(q);
+    });
+  }, [quizHistory, historyFilter]);
+
+  const quizHistorySummary = useMemo(() => {
+    const totalAttempts = quizHistory.length;
+    if (totalAttempts === 0) {
+      return { totalAttempts: 0, averagePct: 0, latestText: '—' };
+    }
+    const pctSum = quizHistory.reduce((acc, item) => acc + (Number(item?.percentage) || 0), 0);
+    const averagePct = Math.round(pctSum / totalAttempts);
+    const latest = quizHistory[0];
+    return {
+      totalAttempts,
+      averagePct,
+      latestText: `${latest.score} / ${latest.totalQuestions} (${latest.percentage}%)`,
+    };
+  }, [quizHistory]);
 
   const finishQuiz = useCallback((answersMap, wasTimedOut = false) => {
     const finalScore = questions.reduce((acc, q) => {
@@ -427,10 +516,23 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   if (viewState === 'list') {
     return (
       <div className="quiz-list-container">
-        <div className="quiz-list-header">
-          <span className="quiz-top-subtitle">DIAGNOSTIC ASSESSMENT</span>
-          <h1 className="quiz-title">Find your knowledge gaps</h1>
-          <p className="quiz-subtitle">Scroll through your materials and topics below, then select one to configure your diagnostic quiz.</p>
+        <div className="quiz-list-header quiz-list-header-row">
+          <div>
+            <span className="quiz-top-subtitle">DIAGNOSTIC ASSESSMENT</span>
+            <h1 className="quiz-title">Find your knowledge gaps</h1>
+            <p className="quiz-subtitle">Scroll through your materials and topics below, then select one to configure your diagnostic quiz.</p>
+          </div>
+          <button
+            type="button"
+            className="quiz-history-btn"
+            onClick={() => {
+              setHistoryFilter('');
+              setIsHistoryOpen(true);
+              loadQuizHistory();
+            }}
+          >
+            History
+          </button>
         </div>
 
         <div className="topics-scroll-list">
@@ -460,6 +562,107 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
             })
           )}
         </div>
+
+        {isHistoryOpen && (
+          <div
+            className="quiz-history-backdrop"
+            onClick={() => setIsHistoryOpen(false)}
+          >
+            <div
+              className="quiz-history-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="quiz-history-modal-head">
+                <div>
+                  <h2 className="quiz-history-modal-title">Quiz History</h2>
+                  <p className="quiz-history-modal-sub">
+                    Review your completed diagnostic quizzes, scores, and AI sources.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="quiz-history-close-btn"
+                  onClick={() => setIsHistoryOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="quiz-history-summary">
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Total attempts</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.totalAttempts}</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Average score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.averagePct}%</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Latest score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.latestText}</span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                className="quiz-history-search"
+                placeholder="Filter by category or topic..."
+                value={historyFilter}
+                onChange={(e) => setHistoryFilter(e.target.value)}
+              />
+
+              <div className="quiz-history-list">
+                {quizHistoryLoading ? (
+                  <p className="quiz-history-empty">Loading quiz history...</p>
+                ) : filteredQuizHistory.length === 0 ? (
+                  <p className="quiz-history-empty">
+                    {quizHistory.length === 0
+                      ? 'No quiz attempts recorded yet. Complete a diagnostic quiz to track your scores.'
+                      : 'No quiz attempts match that filter.'}
+                  </p>
+                ) : (
+                  filteredQuizHistory.map((item) => {
+                    const isGemini = item.source === 'GEMINI';
+                    const tone = resolveScoreTone(Number(item.percentage) || 0);
+                    const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
+                    const matKey = item.materialId != null ? String(item.materialId) : '';
+                    const hasMappedCategory = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey);
+                    const rawLabel = String(item.examProfileLabel || '').trim();
+                    const cleanedLabel = rawLabel
+                      .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
+                      .split(/\s*[—-]\s*/)[0]
+                      .trim();
+                    const resolvedCategory = hasMappedCategory
+                      ? String(categoryMap[matKey] || '').trim().toUpperCase()
+                      : cleanedLabel;
+                    const displayTitle = resolvedCategory
+                      ? `${resolvedCategory} — ${item.topicTitle}`
+                      : item.topicTitle;
+
+                    return (
+                      <div key={item.attemptId} className="quiz-history-row">
+                        <div className="quiz-history-main">
+                          <div className="quiz-history-row-title">{displayTitle}</div>
+                          <div className="quiz-history-row-meta">
+                            {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
+                          </div>
+                        </div>
+                        <div className="quiz-history-badges">
+                          <span className={`quiz-score-pill ${tone}`}>
+                            {item.score} / {item.totalQuestions} ({item.percentage}%)
+                          </span>
+                          <span className={`quiz-source-badge ${isGemini ? 'gemini' : 'fallback'}`}>
+                            {isGemini ? 'Gemini AI' : 'Local Backup'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -557,6 +760,107 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
             </div>
           </form>
         </div>
+
+        {isHistoryOpen && (
+          <div
+            className="quiz-history-backdrop"
+            onClick={() => setIsHistoryOpen(false)}
+          >
+            <div
+              className="quiz-history-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="quiz-history-modal-head">
+                <div>
+                  <h2 className="quiz-history-modal-title">Quiz History</h2>
+                  <p className="quiz-history-modal-sub">
+                    Review your completed diagnostic quizzes, scores, and AI sources.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="quiz-history-close-btn"
+                  onClick={() => setIsHistoryOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="quiz-history-summary">
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Total attempts</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.totalAttempts}</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Average score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.averagePct}%</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Latest score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.latestText}</span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                className="quiz-history-search"
+                placeholder="Filter by category or topic..."
+                value={historyFilter}
+                onChange={(e) => setHistoryFilter(e.target.value)}
+              />
+
+              <div className="quiz-history-list">
+                {quizHistoryLoading ? (
+                  <p className="quiz-history-empty">Loading quiz history...</p>
+                ) : filteredQuizHistory.length === 0 ? (
+                  <p className="quiz-history-empty">
+                    {quizHistory.length === 0
+                      ? 'No quiz attempts recorded yet. Complete a diagnostic quiz to track your scores.'
+                      : 'No quiz attempts match that filter.'}
+                  </p>
+                ) : (
+                  filteredQuizHistory.map((item) => {
+                    const isGemini = item.source === 'GEMINI';
+                    const tone = resolveScoreTone(Number(item.percentage) || 0);
+                    const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
+                    const matKey = item.materialId != null ? String(item.materialId) : '';
+                    const hasMappedCategory = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey);
+                    const rawLabel = String(item.examProfileLabel || '').trim();
+                    const cleanedLabel = rawLabel
+                      .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
+                      .split(/\s*[—-]\s*/)[0]
+                      .trim();
+                    const resolvedCategory = hasMappedCategory
+                      ? String(categoryMap[matKey] || '').trim().toUpperCase()
+                      : cleanedLabel;
+                    const displayTitle = resolvedCategory
+                      ? `${resolvedCategory} — ${item.topicTitle}`
+                      : item.topicTitle;
+
+                    return (
+                      <div key={item.attemptId} className="quiz-history-row">
+                        <div className="quiz-history-main">
+                          <div className="quiz-history-row-title">{displayTitle}</div>
+                          <div className="quiz-history-row-meta">
+                            {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
+                          </div>
+                        </div>
+                        <div className="quiz-history-badges">
+                          <span className={`quiz-score-pill ${tone}`}>
+                            {item.score} / {item.totalQuestions} ({item.percentage}%)
+                          </span>
+                          <span className={`quiz-source-badge ${isGemini ? 'gemini' : 'fallback'}`}>
+                            {isGemini ? 'Gemini AI' : 'Local Backup'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -701,6 +1005,107 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
             </button>
           </div>
         </div>
+
+        {isHistoryOpen && (
+          <div
+            className="quiz-history-backdrop"
+            onClick={() => setIsHistoryOpen(false)}
+          >
+            <div
+              className="quiz-history-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="quiz-history-modal-head">
+                <div>
+                  <h2 className="quiz-history-modal-title">Quiz History</h2>
+                  <p className="quiz-history-modal-sub">
+                    Review your completed diagnostic quizzes, scores, and AI sources.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="quiz-history-close-btn"
+                  onClick={() => setIsHistoryOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="quiz-history-summary">
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Total attempts</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.totalAttempts}</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Average score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.averagePct}%</span>
+                </div>
+                <div className="quiz-history-stat">
+                  <span className="quiz-history-stat-label">Latest score</span>
+                  <span className="quiz-history-stat-value">{quizHistorySummary.latestText}</span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                className="quiz-history-search"
+                placeholder="Filter by category or topic..."
+                value={historyFilter}
+                onChange={(e) => setHistoryFilter(e.target.value)}
+              />
+
+              <div className="quiz-history-list">
+                {quizHistoryLoading ? (
+                  <p className="quiz-history-empty">Loading quiz history...</p>
+                ) : filteredQuizHistory.length === 0 ? (
+                  <p className="quiz-history-empty">
+                    {quizHistory.length === 0
+                      ? 'No quiz attempts recorded yet. Complete a diagnostic quiz to track your scores.'
+                      : 'No quiz attempts match that filter.'}
+                  </p>
+                ) : (
+                  filteredQuizHistory.map((item) => {
+                    const isGemini = item.source === 'GEMINI';
+                    const tone = resolveScoreTone(Number(item.percentage) || 0);
+                    const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
+                    const matKey = item.materialId != null ? String(item.materialId) : '';
+                    const hasMappedCategory = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey);
+                    const rawLabel = String(item.examProfileLabel || '').trim();
+                    const cleanedLabel = rawLabel
+                      .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
+                      .split(/\s*[—-]\s*/)[0]
+                      .trim();
+                    const resolvedCategory = hasMappedCategory
+                      ? String(categoryMap[matKey] || '').trim().toUpperCase()
+                      : cleanedLabel;
+                    const displayTitle = resolvedCategory
+                      ? `${resolvedCategory} — ${item.topicTitle}`
+                      : item.topicTitle;
+
+                    return (
+                      <div key={item.attemptId} className="quiz-history-row">
+                        <div className="quiz-history-main">
+                          <div className="quiz-history-row-title">{displayTitle}</div>
+                          <div className="quiz-history-row-meta">
+                            {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
+                          </div>
+                        </div>
+                        <div className="quiz-history-badges">
+                          <span className={`quiz-score-pill ${tone}`}>
+                            {item.score} / {item.totalQuestions} ({item.percentage}%)
+                          </span>
+                          <span className={`quiz-source-badge ${isGemini ? 'gemini' : 'fallback'}`}>
+                            {isGemini ? 'Gemini AI' : 'Local Backup'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

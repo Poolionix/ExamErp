@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getStudentQuizHistory, getTopics } from '../services/api';
+import { getTopics } from '../services/api';
 import { getItemConfidence, subscribeConfidenceUpdates } from '../utils/confidenceStore';
 import { predictExamReadiness } from '../utils/readinessPredictor';
 import {
@@ -206,25 +206,6 @@ function resolveTopicPriority(item, confidence, priorityMap) {
   return 'Low';
 }
 
-function formatAttemptDateTime(isoValue) {
-  if (!isoValue) return 'Just now';
-  const parsed = new Date(isoValue);
-  if (Number.isNaN(parsed.getTime())) return String(isoValue);
-  return parsed.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
-
-function resolveScoreTone(pct) {
-  if (pct >= 80) return 'high';
-  if (pct >= 50) return 'mid';
-  return 'low';
-}
-
 export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [now, setNow] = useState(() => new Date());
   const [scheduledItem, setScheduledItem] = useState(() => readSavedSchedule());
@@ -233,9 +214,6 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   const [categoryMap, setCategoryMap] = useState(() => readSavedCategoriesMap());
   const [activityRange, setActivityRange] = useState('This week');
   const [confidenceTick, setConfidenceTick] = useState(0);
-  const [quizHistory, setQuizHistory] = useState([]);
-  const [quizHistoryLoading, setQuizHistoryLoading] = useState(true);
-  const [historyFilter, setHistoryFilter] = useState('');
   const [topicsList, setTopicsList] = useState([]);
 
   const currentUserId = currentUser?.id ?? null;
@@ -262,46 +240,6 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
       cancelled = true;
       window.removeEventListener('examerp:topic-completion-updated', loadTopics);
       window.removeEventListener('focus', loadTopics);
-    };
-  }, [currentUserId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadHistory = () => {
-      if (!currentUserId) {
-        Promise.resolve().then(() => {
-          if (!cancelled) {
-            setQuizHistory([]);
-            setQuizHistoryLoading(false);
-          }
-        });
-        return;
-      }
-      getStudentQuizHistory({}, currentUserId)
-        .then((rows) => {
-          if (!cancelled) {
-            setQuizHistory(Array.isArray(rows) ? rows : []);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setQuizHistory([]);
-          }
-        })
-        .finally(() => {
-          if (!cancelled) {
-            setQuizHistoryLoading(false);
-          }
-        });
-    };
-
-    loadHistory();
-    window.addEventListener('examerp:quiz-history-updated', loadHistory);
-    window.addEventListener('focus', loadHistory);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('examerp:quiz-history-updated', loadHistory);
-      window.removeEventListener('focus', loadHistory);
     };
   }, [currentUserId]);
 
@@ -510,32 +448,6 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
       }))
       .sort((a, b) => a.start.localeCompare(b.start));
   }, [studyBlocks, todayIso]);
-
-  const filteredQuizHistory = useMemo(() => {
-    const q = historyFilter.trim().toLowerCase();
-    if (!q) return quizHistory;
-    return quizHistory.filter((item) => {
-      const profileText = String(item?.examProfileLabel || '').toLowerCase();
-      const topicText = String(item?.topicTitle || '').toLowerCase();
-      return profileText.includes(q) || topicText.includes(q);
-    });
-  }, [quizHistory, historyFilter]);
-
-  const quizHistorySummary = useMemo(() => {
-    const totalAttempts = quizHistory.length;
-    if (totalAttempts === 0) {
-      return {
-        totalAttempts: 0,
-        averagePct: 0,
-        latestText: '—',
-      };
-    }
-    const pctSum = quizHistory.reduce((acc, item) => acc + (Number(item?.percentage) || 0), 0);
-    const averagePct = Math.round(pctSum / totalAttempts);
-    const latest = quizHistory[0];
-    const latestText = `${latest.score} / ${latest.totalQuestions} (${latest.percentage}%)`;
-    return { totalAttempts, averagePct, latestText };
-  }, [quizHistory]);
 
   const weeklyActivity = useMemo(() => {
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -2032,99 +1944,6 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
             </button>
           </div>
         </div>
-      </div>
-
-      <div className="dash-panel-card dash-history-card">
-        <div className="dash-panel-head">
-          <div>
-            <h2 className="dash-panel-title">Quiz Score History</h2>
-            <p className="dash-panel-sub">Track your diagnostic quiz attempts, scores, and AI sources over time.</p>
-          </div>
-          <div className="dash-history-controls">
-            <input
-              type="text"
-              className="dash-history-filter"
-              placeholder="Filter by exam or topic..."
-              value={historyFilter}
-              onChange={(e) => setHistoryFilter(e.target.value)}
-            />
-            <button
-              type="button"
-              className="dash-link-btn"
-              onClick={() => setCurrentView && setCurrentView('quiz')}
-            >
-              Take a quiz &rarr;
-            </button>
-          </div>
-        </div>
-
-        <div className="dash-history-summary">
-          <div className="dash-history-stat">
-            <div className="dash-history-stat-label">Total attempts</div>
-            <div className="dash-history-stat-value">{quizHistorySummary.totalAttempts}</div>
-          </div>
-          <div className="dash-history-stat">
-            <div className="dash-history-stat-label">Average score</div>
-            <div className="dash-history-stat-value">{quizHistorySummary.averagePct}%</div>
-          </div>
-          <div className="dash-history-stat">
-            <div className="dash-history-stat-label">Latest score</div>
-            <div className="dash-history-stat-value">{quizHistorySummary.latestText}</div>
-          </div>
-        </div>
-
-        {quizHistoryLoading ? (
-          <p style={{ margin: '12px 0', fontSize: '0.85rem', color: '#64748b' }}>
-            Loading quiz score history...
-          </p>
-        ) : filteredQuizHistory.length === 0 ? (
-          <p style={{ margin: '12px 0', fontSize: '0.85rem', color: '#64748b' }}>
-            {quizHistory.length === 0
-              ? 'No quiz attempts recorded yet. Complete a diagnostic quiz to track your scores.'
-              : 'No quiz attempts match that filter.'}
-          </p>
-        ) : (
-          <div className="dash-history-list">
-            {filteredQuizHistory.slice(0, 10).map((item) => {
-              const isGemini = item.source === 'GEMINI';
-              const tone = resolveScoreTone(Number(item.percentage) || 0);
-              const categoryMap = readUserJson(TOPIC_CATEGORIES_STORAGE_KEY, {});
-              const matKey = item.materialId != null ? String(item.materialId) : '';
-              const hasMappedCategory = matKey && Object.prototype.hasOwnProperty.call(categoryMap, matKey);
-              const rawLabel = String(item.examProfileLabel || '').trim();
-              const cleanedLabel = rawLabel
-                .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
-                .split(/\s*[—-]\s*/)[0]
-                .trim();
-              const resolvedCategory = hasMappedCategory
-                ? String(categoryMap[matKey] || '').trim().toUpperCase()
-                : cleanedLabel;
-              const displayTitle = resolvedCategory
-                ? `${resolvedCategory} — ${item.topicTitle}`
-                : item.topicTitle;
-              return (
-                <div key={item.attemptId} className="dash-history-row">
-                  <div className="dash-history-main">
-                    <div className="dash-history-title">
-                      {displayTitle}
-                    </div>
-                    <div className="dash-history-meta">
-                      {item.difficulty || 'Medium'} &bull; {formatAttemptDateTime(item.completedAt)}
-                    </div>
-                  </div>
-                  <div className="dash-history-badges">
-                    <span className={`dash-score-pill ${tone}`}>
-                      {item.score} / {item.totalQuestions} ({item.percentage}%)
-                    </span>
-                    <span className={`dash-source-badge ${isGemini ? 'gemini' : 'fallback'}`}>
-                      {isGemini ? 'Gemini AI' : 'Local Backup'}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
     </div>
   );
