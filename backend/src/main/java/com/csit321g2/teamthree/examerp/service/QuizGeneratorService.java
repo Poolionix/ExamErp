@@ -49,6 +49,8 @@ public class QuizGeneratorService {
     public record QuizGenerationResult(JsonNode quizJson, boolean fallback, String source, String fallbackReason) {}
 
     private static final class MalformedGeminiResponseException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
         private MalformedGeminiResponseException(String message) {
             super(message);
         }
@@ -323,7 +325,7 @@ public class QuizGeneratorService {
                             "data", Base64.getEncoder().encodeToString(pdfBytes)
                     )
             ));
-            String noteText = extractedText != null && !extractedText.isBlank()
+            String noteText = !extractedText.isBlank()
                     ? promptHeader + "\nAdditional extracted text:\n\"\"\"" + extractedText + "\"\"\""
                     : promptHeader + "\nRead the attached PDF document directly to create the questions.";
             parts.add(Map.of("text", noteText));
@@ -343,46 +345,47 @@ public class QuizGeneratorService {
         );
 
         List<String> candidateModels = buildCandidateModels();
-        ExecutorService executor = Executors.newFixedThreadPool(candidateModels.size());
-        CompletionService<JsonNode> completionService = new ExecutorCompletionService<>(executor);
-        List<Future<JsonNode>> futures = new ArrayList<>(candidateModels.size());
-
-        for (String targetModel : candidateModels) {
-            futures.add(completionService.submit(() -> invokeSingleModel(targetModel, requestBody)));
-        }
-
         RuntimeException lastException = null;
         long timeoutSeconds = pdfBytes != null ? 22L : 15L;
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 
-        try {
-            for (int i = 0; i < futures.size(); i++) {
-                long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
-                Future<JsonNode> completed = completionService.poll(remainingMs, TimeUnit.MILLISECONDS);
-                if (completed == null) {
-                    lastException = new IllegalStateException("TIMEOUT: Gemini API exceeded " + timeoutSeconds + "s");
-                    break;
-                }
-                try {
-                    JsonNode result = completed.get();
-                    if (result != null) {
-                        return result;
+        try (ExecutorService executor = Executors.newFixedThreadPool(candidateModels.size())) {
+            CompletionService<JsonNode> completionService = new ExecutorCompletionService<>(executor);
+            List<Future<JsonNode>> futures = new ArrayList<>(candidateModels.size());
+
+            for (String targetModel : candidateModels) {
+                futures.add(completionService.submit(() -> invokeSingleModel(targetModel, requestBody)));
+            }
+
+            try {
+                for (int i = 0; i < futures.size(); i++) {
+                    long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+                    Future<JsonNode> completed = completionService.poll(remainingMs, TimeUnit.MILLISECONDS);
+                    if (completed == null) {
+                        lastException = new IllegalStateException("TIMEOUT: Gemini API exceeded " + timeoutSeconds + "s");
+                        break;
                     }
-                } catch (ExecutionException ex) {
-                    Throwable cause = ex.getCause();
-                    lastException = cause instanceof RuntimeException
-                            ? (RuntimeException) cause
-                            : new IllegalStateException(cause != null ? cause.getMessage() : "Gemini request failed", cause);
+                    try {
+                        JsonNode result = completed.get();
+                        if (result != null) {
+                            return result;
+                        }
+                    } catch (ExecutionException ex) {
+                        Throwable cause = ex.getCause();
+                        lastException = cause instanceof RuntimeException
+                                ? (RuntimeException) cause
+                                : new IllegalStateException(cause != null ? cause.getMessage() : "Gemini request failed", cause);
+                    }
                 }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("INTERRUPTED: waited for Gemini quiz response", ex);
+            } finally {
+                for (Future<JsonNode> future : futures) {
+                    future.cancel(true);
+                }
+                executor.shutdownNow();
             }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("INTERRUPTED: waited for Gemini quiz response", ex);
-        } finally {
-            for (Future<JsonNode> future : futures) {
-                future.cancel(true);
-            }
-            executor.shutdownNow();
         }
 
         if (lastException != null) {

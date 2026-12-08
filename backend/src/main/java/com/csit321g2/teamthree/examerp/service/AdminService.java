@@ -226,13 +226,16 @@ public class AdminService {
             }
             Long idA = (Long) a.get("id");
             Long idB = (Long) b.get("id");
-            return Long.compare(idA, idB);
+            return Long.compare(idA != null ? idA : 0L, idB != null ? idB : 0L);
         });
 
         return rows;
     }
 
     public Map<String, Object> updateUserStatus(Long id, Boolean activeOverride) {
+        if (id == null) {
+            throw new IllegalArgumentException("User id is required.");
+        }
         User user = userRepository.findById(id).orElse(null);
         if (user == null) {
             throw new IllegalArgumentException("User not found.");
@@ -301,11 +304,18 @@ public class AdminService {
             rows.add(toMaterialDto(mat, ownerName, ownerEmail));
         }
 
-        rows.sort((a, b) -> Long.compare((Long) b.get("materialId"), (Long) a.get("materialId")));
+        rows.sort((a, b) -> {
+            Long idA = (Long) a.get("materialId");
+            Long idB = (Long) b.get("materialId");
+            return Long.compare(idB != null ? idB : 0L, idA != null ? idA : 0L);
+        });
         return rows;
     }
 
     public Map<String, Object> updateMaterialModeration(Long id, String requestedStatus) {
+        if (id == null) {
+            throw new IllegalArgumentException("Study material id is required.");
+        }
         StudyMaterial mat = studyMaterialRepository.findById(id).orElse(null);
         if (mat == null) {
             throw new IllegalArgumentException("Study material not found.");
@@ -332,7 +342,7 @@ public class AdminService {
 
     @Transactional
     public void deleteMaterial(Long id) {
-        if (!studyMaterialRepository.existsById(id)) {
+        if (id == null || !studyMaterialRepository.existsById(id)) {
             throw new IllegalArgumentException("Study material not found.");
         }
         studyMaterialService.deleteMaterial(id);
@@ -352,16 +362,11 @@ public class AdminService {
 
         for (QuizGenerationLog log : logs) {
             LocalDate day = log.getCreatedAt() != null ? log.getCreatedAt().toLocalDate() : today;
-            long[] pair = countsByDay.get(day);
-            if (pair == null) {
-                pair = countsByDay.get(today);
-            }
-            if (pair != null) {
-                if ("gemini".equalsIgnoreCase(log.getSource())) {
-                    pair[0]++;
-                } else {
-                    pair[1]++;
-                }
+            long[] pair = countsByDay.getOrDefault(day, countsByDay.get(today));
+            if ("gemini".equalsIgnoreCase(log.getSource())) {
+                pair[0]++;
+            } else {
+                pair[1]++;
             }
         }
 
