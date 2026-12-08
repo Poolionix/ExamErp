@@ -565,7 +565,7 @@ export default function AdminWorkspace({
   );
 
   const renderUserAccountsCard = () => (
-    <div className="admin-panel-card">
+    <div className={`admin-panel-card ${activeTab === 'users' ? 'section-highlighted' : ''}`}>
       <div className="admin-card-head">
         <div>
           <h3 className="admin-card-title">User Accounts</h3>
@@ -709,7 +709,7 @@ export default function AdminWorkspace({
   );
 
   const renderMaterialsCard = () => (
-    <div className="admin-panel-card">
+    <div className={`admin-panel-card ${activeTab === 'materials' ? 'section-highlighted' : ''}`}>
       <div className="admin-card-head">
         <div>
           <h3 className="admin-card-title">Uploaded Study Materials</h3>

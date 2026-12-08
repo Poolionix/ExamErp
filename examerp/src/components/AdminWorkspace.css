@@ -715,6 +715,17 @@
   flex-direction: column;
   gap: 1rem;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.admin-panel-card.section-highlighted {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14), 0 8px 22px rgba(79, 61, 245, 0.08);
+}
+
+.admin-layout.dark .admin-panel-card.section-highlighted {
+  border-color: #818cf8;
+  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.2), 0 8px 22px rgba(15, 23, 42, 0.45);
 }
 
 .admin-card-head {
