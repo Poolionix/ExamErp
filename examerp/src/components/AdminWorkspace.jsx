@@ -39,6 +39,16 @@ function formatShortDate(dateValue) {
   });
 }
 
+function formatAttemptTopicTitle(attempt) {
+  const rawLabel = String(attempt?.examProfileLabel || '').trim();
+  const cleanedLabel = rawLabel
+    .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
+    .split(/\s*[—-]\s*/)[0]
+    .trim();
+  const topicTitle = String(attempt?.topicTitle || 'Diagnostic Quiz').trim();
+  return cleanedLabel ? `${cleanedLabel} — ${topicTitle}` : topicTitle;
+}
+
 function TrashIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1313,9 +1323,7 @@ export default function AdminWorkspace({
                                     )}
                                   </td>
                                   <td>
-                                    {attempt.examProfileLabel
-                                      ? `${attempt.examProfileLabel} — ${attempt.topicTitle}`
-                                      : attempt.topicTitle}
+                                    {formatAttemptTopicTitle(attempt)}
                                   </td>
                                   <td>{attempt.difficulty}</td>
                                   <td>
@@ -1446,9 +1454,7 @@ export default function AdminWorkspace({
                                     )}
                                   </td>
                                   <td>
-                                    {attempt.examProfileLabel
-                                      ? `${attempt.examProfileLabel} — ${attempt.topicTitle}`
-                                      : attempt.topicTitle}
+                                    {formatAttemptTopicTitle(attempt)}
                                   </td>
                                   <td>{attempt.difficulty}</td>
                                   <td>

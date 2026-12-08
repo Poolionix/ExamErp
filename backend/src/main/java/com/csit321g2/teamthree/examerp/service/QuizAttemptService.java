@@ -11,9 +11,11 @@ import org.springframework.stereotype.Service;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
 import com.csit321g2.teamthree.examerp.model.QuizAttempt;
+import com.csit321g2.teamthree.examerp.model.StudyMaterial;
 import com.csit321g2.teamthree.examerp.model.User;
 import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
 import com.csit321g2.teamthree.examerp.repository.QuizAttemptRepository;
+import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
 import com.csit321g2.teamthree.examerp.repository.UserRepository;
 
 @Service
@@ -22,14 +24,17 @@ public class QuizAttemptService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final UserRepository userRepository;
     private final ExamProfileRepository examProfileRepository;
+    private final StudyMaterialRepository studyMaterialRepository;
 
     public QuizAttemptService(
             QuizAttemptRepository quizAttemptRepository,
             UserRepository userRepository,
-            ExamProfileRepository examProfileRepository) {
+            ExamProfileRepository examProfileRepository,
+            StudyMaterialRepository studyMaterialRepository) {
         this.quizAttemptRepository = quizAttemptRepository;
         this.userRepository = userRepository;
         this.examProfileRepository = examProfileRepository;
+        this.studyMaterialRepository = studyMaterialRepository;
     }
 
     public Map<String, Object> recordAttempt(Long userId, Map<String, Object> payload) {
@@ -138,10 +143,7 @@ public class QuizAttemptService {
     private Map<String, Object> toDto(QuizAttempt attempt) {
         User student = attempt.getUser();
         ExamProfile profile = attempt.getExamProfile();
-        String profileLabel = attempt.getExamProfileLabel();
-        if ((profileLabel == null || profileLabel.isBlank()) && profile != null) {
-            profileLabel = profile.getExamName();
-        }
+        String profileLabel = resolveCleanCategoryLabel(attempt, profile);
         boolean isGemini = QuizGeneratorService.SOURCE_GEMINI.equalsIgnoreCase(attempt.getSource());
 
         Map<String, Object> dto = new LinkedHashMap<>();
@@ -161,6 +163,27 @@ public class QuizAttemptService {
         dto.put("sourceLabel", isGemini ? "Gemini AI" : "Local Backup");
         dto.put("completedAt", attempt.getCompletedAt() != null ? attempt.getCompletedAt().toString() : null);
         return dto;
+    }
+
+    private String resolveCleanCategoryLabel(QuizAttempt attempt, ExamProfile profile) {
+        Long materialId = attempt.getMaterialId();
+        if (materialId != null) {
+            StudyMaterial mat = studyMaterialRepository.findById(materialId).orElse(null);
+            if (mat != null) {
+                String code = mat.getCourseCode() == null ? "" : mat.getCourseCode().trim().toUpperCase(Locale.ROOT);
+                return !code.isEmpty() && !"FILE".equals(code) ? code : "";
+            }
+        }
+        String raw = attempt.getExamProfileLabel();
+        if ((raw == null || raw.isBlank()) && profile != null) {
+            raw = profile.getExamName();
+        }
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String cleaned = raw.replaceAll("(?i)\\s*[—-]\\s*FINAL[\\s-]*EXAM\\b", "").trim();
+        String[] parts = cleaned.split("\\s*[—-]\\s*");
+        return parts.length > 0 ? parts[0].trim() : cleaned;
     }
 
     private String normalizeText(Object val) {
