@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
 import com.csit321g2.teamthree.examerp.model.QuizAttempt;
@@ -61,7 +62,11 @@ public class ExamProfileService {
         return examProfileRepository.save(existing);
     }
 
+    @Transactional
     public void deleteExamProfile(Long id) {
+        if (id == null || !examProfileRepository.existsById(id)) {
+            return;
+        }
         List<QuizAttempt> linkedAttempts = quizAttemptRepository.findByExamProfile_ProfileId(id);
         if (!linkedAttempts.isEmpty()) {
             for (QuizAttempt attempt : linkedAttempts) {

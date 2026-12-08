@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -17,12 +18,17 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.csit321g2.teamthree.examerp.model.StudyMaterial;
+import com.csit321g2.teamthree.examerp.model.StudySchedule;
 import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
+import com.csit321g2.teamthree.examerp.repository.StudyScheduleRepository;
 import com.csit321g2.teamthree.examerp.repository.TopicRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class StudyMaterialService {
@@ -33,15 +39,20 @@ public class StudyMaterialService {
 
     private final StudyMaterialRepository studyMaterialRepository;
     private final TopicRepository topicRepository;
+    private final StudyScheduleRepository studyScheduleRepository;
     private final MaterialExtractorService extractorService;
+    private final ObjectMapper objectMapper;
 
     public StudyMaterialService(
             StudyMaterialRepository studyMaterialRepository,
             TopicRepository topicRepository,
+            StudyScheduleRepository studyScheduleRepository,
             MaterialExtractorService extractorService) {
         this.studyMaterialRepository = studyMaterialRepository;
         this.topicRepository = topicRepository;
+        this.studyScheduleRepository = studyScheduleRepository;
         this.extractorService = extractorService;
+        this.objectMapper = new ObjectMapper();
     }
 
     public List<StudyMaterial> getAllMaterials() {
@@ -162,11 +173,19 @@ public class StudyMaterialService {
                 fileName + ".txt");
     }
 
+    @Transactional
     public void deleteMaterial(Long id) {
+        if (id == null) {
+            return;
+        }
         StudyMaterial existing = getMaterialById(id);
-        Long linkedTopicId = existing != null ? existing.getTopicId() : null;
+        if (existing == null) {
+            return;
+        }
+        Long linkedTopicId = existing.getTopicId();
+        Long ownerId = existing.getUserId();
 
-        if (existing != null && existing.getStoredFilePath() != null && !existing.getStoredFilePath().isBlank()) {
+        if (existing.getStoredFilePath() != null && !existing.getStoredFilePath().isBlank()) {
             try {
                 Files.deleteIfExists(Paths.get(existing.getStoredFilePath()));
             } catch (IOException ex) {
@@ -175,11 +194,60 @@ public class StudyMaterialService {
         }
         studyMaterialRepository.deleteById(id);
 
+        boolean topicDeleted = false;
         if (linkedTopicId != null) {
             boolean stillReferenced = studyMaterialRepository.findAll().stream()
                     .anyMatch((m) -> linkedTopicId.equals(m.getTopicId()));
-            if (!stillReferenced) {
+            if (!stillReferenced && topicRepository.existsById(linkedTopicId)) {
                 topicRepository.deleteById(linkedTopicId);
+                topicDeleted = true;
+            }
+        }
+
+        cleanupSchedulesForDeletedMaterial(ownerId, id, topicDeleted ? linkedTopicId : null);
+    }
+
+    private void cleanupSchedulesForDeletedMaterial(Long ownerId, Long materialId, Long deletedTopicId) {
+        List<StudySchedule> candidates = ownerId != null
+                ? studyScheduleRepository.findByUserId(ownerId)
+                : studyScheduleRepository.findAll();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        for (StudySchedule schedule : candidates) {
+            String rawJson = schedule.getSourcesJson();
+            if (rawJson == null || rawJson.isBlank()) {
+                continue;
+            }
+            try {
+                JsonNode root = objectMapper.readTree(rawJson);
+                if (!root.isArray() || root.isEmpty()) {
+                    continue;
+                }
+                boolean touched = false;
+                List<JsonNode> remaining = new ArrayList<>();
+                for (JsonNode item : root) {
+                    Long srcMatId = item.hasNonNull("materialId") ? item.get("materialId").asLong() : null;
+                    Long srcTopicId = item.hasNonNull("topicId") ? item.get("topicId").asLong() : null;
+                    boolean matchesMaterial = materialId != null && materialId.equals(srcMatId);
+                    boolean matchesTopic = deletedTopicId != null && deletedTopicId.equals(srcTopicId);
+                    if (matchesMaterial || matchesTopic) {
+                        touched = true;
+                    } else {
+                        remaining.add(item);
+                    }
+                }
+                if (!touched) {
+                    continue;
+                }
+                if (remaining.isEmpty()) {
+                    studyScheduleRepository.delete(schedule);
+                } else {
+                    schedule.setSourcesJson(objectMapper.writeValueAsString(remaining));
+                    studyScheduleRepository.save(schedule);
+                }
+            } catch (Exception ex) {
+                voidIgnore(ex);
             }
         }
     }

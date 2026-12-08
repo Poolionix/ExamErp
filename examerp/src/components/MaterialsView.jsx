@@ -1011,6 +1011,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     window.dispatchEvent(
       new CustomEvent('examerp:priorities-updated', { detail: nextPrios })
     );
+    window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
 
     if (typeof onDeleteMaterial === 'function') {
       onDeleteMaterial(item.id);

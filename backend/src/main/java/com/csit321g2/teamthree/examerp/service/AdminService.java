@@ -38,6 +38,7 @@ public class AdminService {
     private final QuizGenerationLogRepository quizGenerationLogRepository;
     private final UserService userService;
     private final QuizGeneratorService quizGeneratorService;
+    private final StudyMaterialService studyMaterialService;
 
     public AdminService(
             UserRepository userRepository,
@@ -46,7 +47,8 @@ public class AdminService {
             TopicRepository topicRepository,
             QuizGenerationLogRepository quizGenerationLogRepository,
             UserService userService,
-            QuizGeneratorService quizGeneratorService) {
+            QuizGeneratorService quizGeneratorService,
+            StudyMaterialService studyMaterialService) {
         this.userRepository = userRepository;
         this.examProfileRepository = examProfileRepository;
         this.studyMaterialRepository = studyMaterialRepository;
@@ -54,6 +56,7 @@ public class AdminService {
         this.quizGenerationLogRepository = quizGenerationLogRepository;
         this.userService = userService;
         this.quizGeneratorService = quizGeneratorService;
+        this.studyMaterialService = studyMaterialService;
     }
 
     public void verifyAdminAccess(Long adminUserId) {
@@ -327,11 +330,12 @@ public class AdminService {
         return toMaterialDto(saved, ownerName, ownerEmail);
     }
 
+    @Transactional
     public void deleteMaterial(Long id) {
         if (!studyMaterialRepository.existsById(id)) {
             throw new IllegalArgumentException("Study material not found.");
         }
-        studyMaterialRepository.deleteById(id);
+        studyMaterialService.deleteMaterial(id);
     }
 
     public List<Map<String, Object>> getQuizLogs() {
