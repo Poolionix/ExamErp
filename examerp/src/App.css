@@ -4,7 +4,7 @@
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background-color: #f7f8fc;
+  background-color: #f8fafc;
   color: #0f172a;
   transition: background-color 0.2s ease, color 0.2s ease;
   box-sizing: border-box;
@@ -27,23 +27,23 @@
   overflow-x: hidden;
   padding: 2rem 2.5rem;
   box-sizing: border-box;
-  background-color: #f7f8fc;
+  background-color: #f8fafc;
 }
 
 .sidebar-container {
-  background-color: #221d52 !important;
+  background-color: #262669 !important;
   color: #ffffff !important;
   box-sizing: border-box;
 }
 
 .app-container.dark {
-  background-color: #0b101d !important;
+  background-color: #0f172a !important;
   color: #f8fafc !important;
 }
 
 .app-container.dark .main-wrapper,
 .app-container.dark .content-body {
-  background-color: #0b101d !important;
+  background-color: #0f172a !important;
   color: #f8fafc !important;
 }
 
@@ -54,15 +54,15 @@
 .app-container.dark .main-wrapper>div:first-child:not(.content-body) {
   background-color: #0f172a !important;
   color: #f8fafc !important;
-  border-bottom: 1px solid #1e293b !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 .app-container.dark .sidebar-container,
 .app-container.dark .sidebar,
 .app-container.dark aside[class*="sidebar"] {
-  background-color: #0d1224 !important;
+  background-color: #0f172a !important;
   color: #f8fafc !important;
-  border-right: 1px solid #1e293b !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 .app-container.dark .sidebar-container a,
@@ -71,7 +71,7 @@
 .app-container.dark .sidebar button,
 .app-container.dark aside[class*="sidebar"] a,
 .app-container.dark aside[class*="sidebar"] button {
-  color: rgba(226, 232, 240, 0.85) !important;
+  color: #cbd5e1 !important;
 }
 
 .app-container.dark .sidebar-container a:hover,
@@ -80,7 +80,7 @@
 .app-container.dark .sidebar button:hover,
 .app-container.dark aside[class*="sidebar"] a:hover,
 .app-container.dark aside[class*="sidebar"] button:hover {
-  background-color: rgba(255, 255, 255, 0.1) !important;
+  background-color: rgba(255, 255, 255, 0.06) !important;
   color: #ffffff !important;
 }
 
@@ -90,9 +90,8 @@
 .app-container.dark .sidebar [aria-current="page"],
 .app-container.dark aside[class*="sidebar"] .active,
 .app-container.dark aside[class*="sidebar"] [aria-current="page"] {
-  background: linear-gradient(135deg, #5b4cf5 0%, #4f3df5 100%) !important;
-  color: #ffffff !important;
-  box-shadow: 0 6px 18px rgba(79, 61, 245, 0.35) !important;
+  background-color: #1e2442 !important;
+  color: #a5b4fc !important;
 }
 
 .app-container.dark .sidebar-container [class*="goal"],

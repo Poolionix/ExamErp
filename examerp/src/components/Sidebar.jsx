@@ -127,7 +127,6 @@ export default function Sidebar({
           </button>
         </div>
 
-        <span className="sidebar-section-label">WORKSPACE</span>
         <nav className="sidebar-nav-links">
           {navItems.map((item) => {
             const isActive =
