@@ -617,12 +617,22 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     setCompletionNotice({ type: '', message: '' });
     try {
       if (!topicId) {
-        const created = await createTopic({
-          topicName: String(item.name || 'Study Topic').replace(/\.[^/.]+$/, ''),
-          description: item.code ? `${item.code} study topic` : 'Study topic',
-          completed: false,
-        });
-        topicId = created?.topicId ?? created?.id ?? null;
+        const cleanTitle = String(item.name || 'Study Topic').replace(/\.[^/.]+$/, '').trim();
+        const existingTopics = filterItemsByCurrentUser(await getTopics().catch(() => []));
+        const matchedExisting = existingTopics.find(
+          (t) => String(t?.topicName || '').trim().toLowerCase() === cleanTitle.toLowerCase()
+        );
+        if (matchedExisting) {
+          topicId = matchedExisting.topicId ?? matchedExisting.id ?? null;
+        } else {
+          const created = await createTopic({
+            topicName: cleanTitle,
+            description: item.code ? `${item.code} study topic` : 'Study topic',
+            materialId: item.id,
+            completed: false,
+          });
+          topicId = created?.topicId ?? created?.id ?? null;
+        }
       }
 
       if (topicId) {

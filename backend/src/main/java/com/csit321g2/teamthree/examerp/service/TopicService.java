@@ -43,7 +43,16 @@ public class TopicService {
     }
 
     public Topic saveTopic(Topic topic) {
+        Long requestedMaterialId = topic != null ? topic.getMaterialId() : null;
         Topic saved = topicRepository.save(topic);
+        if (requestedMaterialId != null && saved.getTopicId() != null) {
+            studyMaterialRepository.findById(requestedMaterialId).ifPresent((mat) -> {
+                if (mat.getTopicId() == null) {
+                    mat.setTopicId(saved.getTopicId());
+                    studyMaterialRepository.save(mat);
+                }
+            });
+        }
         return enrichSingle(saved);
     }
 
