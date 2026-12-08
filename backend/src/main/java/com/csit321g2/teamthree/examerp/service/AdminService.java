@@ -272,7 +272,6 @@ public class AdminService {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (StudyMaterial mat : materials) {
             boolean ready = isMaterialReady(mat);
-            String readinessLabel = ready ? "Ready" : "Empty or unreadable";
             String moderationStatus = resolveModerationStatus(mat);
 
             if ("ready".equals(readinessFilter) && !ready) {
