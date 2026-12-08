@@ -769,10 +769,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     if (!Array.isArray(schedules) || schedules.length === 0) return false;
     const matId = Number(item?.materialId ?? item?.id);
     const tid = Number(item?.topicId);
-    const cleanName = String(item?.fileName || item?.name || item?.title || '')
-      .replace(/\.[^/.]+$/, '')
-      .trim()
-      .toLowerCase();
 
     return schedules.some((s) => {
       if (tid > 0 && Number(s?.topicId) === tid) return true;
@@ -780,8 +776,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
       const src = String(s?.sourcesJson || '');
       if (tid > 0 && src.includes(`"topic:${tid}"`)) return true;
       if (matId > 0 && src.includes(`"material:${matId}"`)) return true;
-      const schedTitle = String(s?.title || '').trim().toLowerCase();
-      return Boolean(cleanName && schedTitle && schedTitle.includes(cleanName));
+      return false;
     });
   }, []);
 
