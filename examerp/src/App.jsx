@@ -4,6 +4,7 @@ import Header from './components/Header';
 import Login from './components/Login';
 import Register from './components/Register';
 import ForgotPassword from './components/ForgotPassword';
+import AdminWorkspace from './components/AdminWorkspace';
 import {
   getMaterials,
   getSavedThemeMode,
@@ -32,7 +33,6 @@ const DiagnosticQuizView = lazy(() => import('./components/DiagnosticQuiz'));
 const StudyCalendarView = lazy(() => import('./components/StudyCalendar'));
 const PersonalizedPlan = lazy(() => import('./components/PersonalizedPlan'));
 const MyProfile = lazy(() => import('./components/MyProfile'));
-const AdminWorkspace = lazy(() => import('./components/AdminWorkspace'));
 
 function isAdminUser(user) {
   return String(user?.role || '').trim().toUpperCase() === 'ADMIN';
@@ -307,14 +307,12 @@ export default function App() {
   if (isAdmin) {
     return (
       <div className={darkMode ? 'app-container dark' : 'app-container'}>
-        <Suspense fallback={<div style={{ padding: '2rem', opacity: 0.7 }}>Loading Admin Workspace...</div>}>
-          <AdminWorkspace
-            currentUser={currentUser}
-            darkMode={darkMode}
-            onToggleTheme={handleToggleTheme}
-            onLogout={requestLogout}
-          />
-        </Suspense>
+        <AdminWorkspace
+          currentUser={currentUser}
+          darkMode={darkMode}
+          onToggleTheme={handleToggleTheme}
+          onLogout={requestLogout}
+        />
         {showLogoutConfirm && (
           <div
             className="logout-modal-backdrop"
