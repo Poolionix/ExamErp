@@ -54,12 +54,17 @@ public class TopicController {
                 ? b
                 : Boolean.parseBoolean(String.valueOf(rawCompleted));
 
-        Topic updated = topicService.updateCompletion(id, completed);
-        if (updated == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Map.of("message", "Topic not found."));
+        try {
+            Topic updated = topicService.updateCompletion(id, completed);
+            if (updated == null) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(Map.of("message", "Topic not found."));
+            }
+            return ResponseEntity.ok(updated);
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("message", ex.getMessage()));
         }
-        return ResponseEntity.ok(updated);
     }
 
     @GetMapping({"/topics/summary", "/dashboard/summary"})

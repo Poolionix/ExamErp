@@ -366,7 +366,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
         const created = await createTopic({
           topicName: topicTitle,
           description: selectedTopic?.code ? `${selectedTopic.code} study topic` : 'Study topic',
-          completed: true,
+          completed: false,
         });
         targetTopicId = created?.topicId ?? created?.id ?? null;
       }
@@ -374,14 +374,13 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
       if (targetTopicId) {
         const updated = await updateTopicCompletion(targetTopicId, true);
         setLinkedTopic(updated);
-      } else {
-        setLinkedTopic((prev) => ({ ...(prev || {}), topicName: topicTitle, completed: true }));
       }
 
       setTopicMarkedNotice(`Marked "${topicTitle}" as completed.`);
       window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
     } catch (err) {
-      console.error('Failed to mark topic completed:', err);
+      setPromptDismissed(true);
+      setQuizError(err?.message || 'Schedule this topic in the Study Calendar first before marking it as completed.');
     } finally {
       setMarkingTopicComplete(false);
     }
@@ -582,6 +581,11 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
         </div>
 
         <div className="quiz-card-box quiz-summary-list">
+          {quizError && (
+            <div className="quiz-warning-banner" style={{ marginBottom: '1rem' }}>
+              {quizError}
+            </div>
+          )}
           {!promptDismissed && !linkedTopic?.completed && !topicMarkedNotice && (
             <div
               className="quiz-warning-banner"
@@ -614,7 +618,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
                   onClick={handleMarkTopicCompletedFromQuiz}
                   disabled={markingTopicComplete}
                 >
-                  {markingTopicComplete ? 'Saving...' : 'Mark as Completed'}
+                  {markingTopicComplete ? 'Saving...' : 'Mark Topic as Completed'}
                 </button>
                 <button
                   type="button"

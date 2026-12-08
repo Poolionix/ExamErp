@@ -465,6 +465,18 @@ export async function updateStudyScheduleApi(scheduleId, scheduleData) {
   return await response.json();
 }
 
+export async function completeStudyScheduleApi(scheduleId) {
+  const response = await fetch(`${API_BASE_URL}/study-schedules/${encodeURIComponent(scheduleId)}/complete`, {
+    method: 'PATCH',
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to complete study session');
+  }
+
+  return await response.json();
+}
+
 export async function deleteStudyScheduleApi(scheduleId) {
   const response = await fetch(`${API_BASE_URL}/study-schedules/${scheduleId}`, {
     method: 'DELETE',

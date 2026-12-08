@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   clearAutoPlannedSchedulesApi,
+  completeStudyScheduleApi,
   createStudySchedule,
   createStudySchedulesBatch,
   createTopic,
   deleteStudyScheduleApi,
+  fetchMaterialPreview,
   getMaterials,
+  getMaterialViewUrl,
   getStudySchedules,
   getTopics,
   updateStudyScheduleApi,
@@ -321,6 +324,28 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
   const [isAutoPlanning, setIsAutoPlanning] = useState(false);
   const [sessionPromptTopic, setSessionPromptTopic] = useState(null);
   const [markingSessionTopic, setMarkingSessionTopic] = useState(false);
+  const [calendarPreview, setCalendarPreview] = useState(null);
+  const [calendarPreviewState, setCalendarPreviewState] = useState({
+    loading: false,
+    error: '',
+    blobUrl: '',
+    contentType: '',
+    textContent: '',
+  });
+  const calendarPreviewUrlRef = useRef('');
+
+  const revokeCalendarPreview = useCallback(() => {
+    if (calendarPreviewUrlRef.current) {
+      URL.revokeObjectURL(calendarPreviewUrlRef.current);
+      calendarPreviewUrlRef.current = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeCalendarPreview();
+    };
+  }, [revokeCalendarPreview]);
 
   const syncRemoteData = useCallback(async () => {
     try {
@@ -584,11 +609,111 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     return topics.find((t) => String(t.topicName || '').trim().toLowerCase() === cleanBlockTitle) || null;
   };
 
-  const handleOpenSessionCompletePrompt = () => {
+  const resolveModalLinkedMaterial = () => {
+    const existing = editingBlockId ? customBlocks.find((b) => b.id === editingBlockId) : null;
+    if (existing?.materialId) {
+      return {
+        materialId: existing.materialId,
+        fileName: existing.fileName || existing.title,
+        fileType: existing.fileType || '',
+        fileUrl: existing.fileUrl || getMaterialViewUrl(existing.materialId),
+      };
+    }
+    for (const s of selectedSources) {
+      if (s.kind === 'material') {
+        const matId = Number(String(s.key).replace('material:', ''));
+        const mat = materials.find((m) => Number(m.materialId ?? m.id) === matId);
+        if (mat) {
+          return {
+            materialId: mat.materialId ?? mat.id,
+            fileName: mat.fileName || mat.title,
+            fileType: mat.fileType || '',
+            fileUrl: getMaterialViewUrl(mat.materialId ?? mat.id),
+          };
+        }
+      }
+      if (s.kind === 'topic') {
+        const tid = Number(String(s.key).replace('topic:', ''));
+        const mat = materials.find((m) => Number(m.topicId) === tid);
+        if (mat) {
+          return {
+            materialId: mat.materialId ?? mat.id,
+            fileName: mat.fileName || mat.title,
+            fileType: mat.fileType || '',
+            fileUrl: getMaterialViewUrl(mat.materialId ?? mat.id),
+          };
+        }
+      }
+    }
+    const cleanTitle = String(blockTitle || '').trim().toLowerCase();
+    const matchedMat = materials.find((m) => {
+      const fname = String(m.fileName || '').replace(/\.[^/.]+$/, '').trim().toLowerCase();
+      return fname && fname === cleanTitle;
+    });
+    if (matchedMat) {
+      return {
+        materialId: matchedMat.materialId ?? matchedMat.id,
+        fileName: matchedMat.fileName || matchedMat.title,
+        fileType: matchedMat.fileType || '',
+        fileUrl: getMaterialViewUrl(matchedMat.materialId ?? matchedMat.id),
+      };
+    }
+    return null;
+  };
+
+  const handleOpenCalendarMaterial = async () => {
+    const linkedMat = resolveModalLinkedMaterial();
+    if (!linkedMat?.materialId) {
+      setPlanNotice('No material file is linked to this study session.');
+      return;
+    }
+    revokeCalendarPreview();
+    setCalendarPreview(linkedMat);
+    setCalendarPreviewState({ loading: true, error: '', blobUrl: '', contentType: '', textContent: '' });
+    try {
+      const { blob, blobUrl, contentType } = await fetchMaterialPreview(linkedMat.materialId);
+      calendarPreviewUrlRef.current = blobUrl;
+      let textContent = '';
+      if (String(contentType || '').toLowerCase().startsWith('text/')) {
+        textContent = await blob.text().catch(() => '');
+      }
+      setCalendarPreviewState({ loading: false, error: '', blobUrl, contentType, textContent });
+    } catch (err) {
+      setCalendarPreviewState({
+        loading: false,
+        error: err?.message || 'Unable to load material preview.',
+        blobUrl: '',
+        contentType: '',
+        textContent: '',
+      });
+    }
+  };
+
+  const handleCloseCalendarPreview = () => {
+    revokeCalendarPreview();
+    setCalendarPreview(null);
+    setCalendarPreviewState({ loading: false, error: '', blobUrl: '', contentType: '', textContent: '' });
+  };
+
+  const handleOpenSessionCompletePrompt = async () => {
+    const existing = customBlocks.find((item) => item.id === editingBlockId);
+    const dbId = existing?.scheduleId ?? (typeof editingBlockId === 'number' ? editingBlockId : null);
+    if (dbId != null && !existing?.completed) {
+      try {
+        const updated = await completeStudyScheduleApi(dbId);
+        const normalized = normalizeBackendSchedule(updated);
+        setCustomBlocks((prev) =>
+          prev.map((item) => (item.id === editingBlockId ? normalized : item))
+        );
+      } catch (err) {
+        setPlanNotice(err?.message || 'Failed to mark session complete.');
+      }
+    }
+
     const matched = resolveModalLinkedTopic();
     const label = matched?.topicName || blockTitle || 'this topic';
     if (matched?.completed) {
-      setPlanNotice(`"${label}" is already marked as Completed.`);
+      setPlanNotice(`Session completed! "${label}" is already marked as Completed.`);
       setIsModalOpen(false);
       setEditingBlockId(null);
       return;
@@ -2197,7 +2322,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
                     onClick={handleMarkSessionTopicCompleted}
                     disabled={markingSessionTopic}
                   >
-                    {markingSessionTopic ? 'Saving...' : 'Mark as Completed'}
+                    {markingSessionTopic ? 'Saving...' : 'Mark Topic as Completed'}
                   </button>
                   <button
                     type="button"
@@ -2212,7 +2337,17 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
               </div>
             )}
 
-            <div className="modal-actions">
+            <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
+              {editingBlockId && resolveModalLinkedMaterial() && (
+                <button
+                  type="button"
+                  className="modal-cancel-btn"
+                  style={{ borderColor: '#4f3df5', color: '#4f3df5' }}
+                  onClick={handleOpenCalendarMaterial}
+                >
+                  View Material
+                </button>
+              )}
               {editingBlockId && !sessionPromptTopic && (
                 <button
                   type="button"
@@ -2242,6 +2377,145 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {calendarPreview && (
+        <div
+          className="study-modal-backdrop"
+          onClick={handleCloseCalendarPreview}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(920px, 94vw)',
+              height: 'min(86vh, 780px)',
+              backgroundColor: '#ffffff',
+              color: '#1e293b',
+              borderRadius: '16px',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.28)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                padding: '14px 18px',
+                backgroundColor: '#ffffff',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {calendarPreview.fileName}
+                </strong>
+                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                  {(calendarPreview.fileType || 'FILE').toUpperCase()}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <a
+                  href={calendarPreviewState.blobUrl || calendarPreview.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(79, 61, 245, 0.3)',
+                    background: 'rgba(79, 61, 245, 0.08)',
+                    color: '#4f3df5',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                  }}
+                >
+                  Open in new tab
+                </a>
+                <button
+                  type="button"
+                  className="modal-cancel-btn"
+                  style={{ color: '#1e293b', borderColor: '#cbd5e1' }}
+                  onClick={handleCloseCalendarPreview}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                backgroundColor: '#f8fafc',
+                color: '#1e293b',
+                display: 'flex',
+                alignItems: 'stretch',
+                justifyContent: 'center',
+                padding: '12px',
+                overflow: 'auto',
+              }}
+            >
+              {calendarPreviewState.loading ? (
+                <p style={{ margin: 'auto', color: '#475569', fontWeight: 600 }}>Loading material preview...</p>
+              ) : calendarPreviewState.error ? (
+                <p style={{ margin: 'auto', color: '#dc2626', fontWeight: 600 }}>{calendarPreviewState.error}</p>
+              ) : String(calendarPreviewState.contentType || '').toLowerCase().startsWith('image/') ? (
+                <img
+                  src={calendarPreviewState.blobUrl}
+                  alt={calendarPreview.fileName}
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', margin: 'auto', borderRadius: '8px' }}
+                />
+              ) : String(calendarPreviewState.contentType || '').toLowerCase().startsWith('text/') ? (
+                <pre
+                  style={{
+                    width: '100%',
+                    margin: 0,
+                    padding: '18px 22px',
+                    backgroundColor: '#ffffff',
+                    color: '#1e293b',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    whiteSpace: 'pre-wrap',
+                    fontFamily: 'inherit',
+                    fontSize: '0.9rem',
+                    lineHeight: 1.6,
+                    overflow: 'auto',
+                  }}
+                >
+                  {calendarPreviewState.textContent}
+                </pre>
+              ) : String(calendarPreviewState.contentType || '').toLowerCase().includes('pdf') ? (
+                <iframe
+                  title={calendarPreview.fileName}
+                  src={calendarPreviewState.blobUrl}
+                  style={{ width: '100%', height: '100%', border: 'none', borderRadius: '8px', backgroundColor: '#ffffff', colorScheme: 'light' }}
+                />
+              ) : (
+                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
+                  <p style={{ margin: '0 0 1rem', color: '#1e293b', fontWeight: 600 }}>
+                    Inline browser preview is not supported for .{calendarPreview.fileType || 'this'} files.
+                  </p>
+                  <a
+                    href={calendarPreviewState.blobUrl || calendarPreview.fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download={calendarPreview.fileName}
+                    className="modal-save-btn"
+                    style={{ display: 'inline-block', textDecoration: 'none' }}
+                  >
+                    Download / Open File
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

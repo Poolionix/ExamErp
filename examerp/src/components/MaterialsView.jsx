@@ -356,8 +356,10 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     error: '',
     blobUrl: '',
     contentType: '',
+    textContent: '',
   });
   const [togglingTopicId, setTogglingTopicId] = useState(null);
+  const [completionNotice, setCompletionNotice] = useState({ type: '', message: '' });
   const pendingCategoryRef = useRef('');
   const previewBlobUrlRef = useRef('');
   const pendingPriorityRef = useRef('Medium');
@@ -612,12 +614,13 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     let topicId = item.topicId;
 
     setTogglingTopicId(item.id);
+    setCompletionNotice({ type: '', message: '' });
     try {
       if (!topicId) {
         const created = await createTopic({
           topicName: String(item.name || 'Study Topic').replace(/\.[^/.]+$/, ''),
           description: item.code ? `${item.code} study topic` : 'Study topic',
-          completed: nextCompleted,
+          completed: false,
         });
         topicId = created?.topicId ?? created?.id ?? null;
       }
@@ -641,7 +644,15 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
       );
       window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
     } catch (err) {
-      console.error('Failed to update topic completion:', err);
+      setCompletionNotice({
+        type: 'error',
+        message: err?.message || 'Schedule this topic in the Study Calendar first before marking it as completed.',
+      });
+      if (topicId && !item.topicId) {
+        setMaterials((prev) =>
+          prev.map((m) => (m.id === item.id ? { ...m, topicId } : m))
+        );
+      }
     } finally {
       setTogglingTopicId(null);
     }
@@ -663,24 +674,29 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   const handleClosePreview = () => {
     revokePreviewBlob();
     setPreviewMaterial(null);
-    setPreviewState({ loading: false, error: '', blobUrl: '', contentType: '' });
+    setPreviewState({ loading: false, error: '', blobUrl: '', contentType: '', textContent: '' });
   };
 
   const handleOpenPreview = async (item) => {
     if (!item?.id) return;
     revokePreviewBlob();
     setPreviewMaterial(item);
-    setPreviewState({ loading: true, error: '', blobUrl: '', contentType: '' });
+    setPreviewState({ loading: true, error: '', blobUrl: '', contentType: '', textContent: '' });
     try {
-      const { blobUrl, contentType } = await fetchMaterialPreview(item.id);
+      const { blob, blobUrl, contentType } = await fetchMaterialPreview(item.id);
       previewBlobUrlRef.current = blobUrl;
-      setPreviewState({ loading: false, error: '', blobUrl, contentType });
+      let textContent = '';
+      if (String(contentType || '').toLowerCase().startsWith('text/')) {
+        textContent = await blob.text().catch(() => '');
+      }
+      setPreviewState({ loading: false, error: '', blobUrl, contentType, textContent });
     } catch (err) {
       setPreviewState({
         loading: false,
         error: err?.message || 'Unable to load material preview.',
         blobUrl: '',
         contentType: '',
+        textContent: '',
       });
     }
   };
@@ -1149,6 +1165,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           width: min(920px, 94vw);
           height: min(86vh, 780px);
           background: #ffffff;
+          color: #1e293b;
           border-radius: 16px;
           border: 1px solid #e2e8f0;
           display: flex;
@@ -1162,16 +1179,20 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           justify-content: space-between;
           gap: 12px;
           padding: 14px 18px;
+          background: #ffffff;
+          color: #0f172a;
           border-bottom: 1px solid #e2e8f0;
         }
         .mat-preview-body {
           flex: 1;
           min-height: 0;
           background: #f8fafc;
+          color: #1e293b;
           display: flex;
-          align-items: center;
+          align-items: stretch;
           justify-content: center;
           padding: 12px;
+          overflow: auto;
         }
         .mat-preview-frame {
           width: 100%;
@@ -1179,10 +1200,26 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           border: none;
           border-radius: 8px;
           background: #ffffff;
+          color-scheme: light;
+        }
+        .mat-preview-text {
+          width: 100%;
+          margin: 0;
+          padding: 18px 22px;
+          background: #ffffff;
+          color: #1e293b;
+          border-radius: 8px;
+          border: 1px solid #e2e8f0;
+          white-space: pre-wrap;
+          font-family: inherit;
+          font-size: 0.9rem;
+          line-height: 1.6;
+          overflow: auto;
         }
         .mat-preview-img {
           max-width: 100%;
           max-height: 100%;
+          margin: auto;
           object-fit: contain;
           border-radius: 8px;
         }
@@ -1294,6 +1331,33 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           </div>
 
           <div className="materials-table-wrapper">
+            {completionNotice.message && (
+              <div
+                style={{
+                  margin: '0 0 1rem',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '10px',
+                  background: 'rgba(239, 68, 68, 0.08)',
+                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                  color: '#dc2626',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <span>{completionNotice.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setCompletionNotice({ type: '', message: '' })}
+                  style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <div className="materials-table-head">
               <div className="col-topic">TOPIC NAME</div>
               <div className="col-priority">PRIORITY</div>
@@ -1551,9 +1615,9 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
             </div>
             <div className="mat-preview-body">
               {previewState.loading ? (
-                <p style={{ color: '#64748b', fontWeight: 600 }}>Loading material preview...</p>
+                <p style={{ margin: 'auto', color: '#475569', fontWeight: 600 }}>Loading material preview...</p>
               ) : previewState.error ? (
-                <div style={{ textAlign: 'center', padding: '2rem', maxWidth: '460px' }}>
+                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '460px' }}>
                   <p style={{ margin: '0 0 1rem', color: '#dc2626', fontWeight: 600 }}>
                     {previewState.error}
                   </p>
@@ -1573,6 +1637,8 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                   alt={previewMaterial.name}
                   className="mat-preview-img"
                 />
+              ) : String(previewState.contentType || '').toLowerCase().startsWith('text/') ? (
+                <pre className="mat-preview-text">{previewState.textContent}</pre>
               ) : isInlinePreviewable(previewMaterial.fileType, previewMaterial.name, previewState.contentType) ? (
                 <iframe
                   title={previewMaterial.name}
@@ -1580,8 +1646,8 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                   className="mat-preview-frame"
                 />
               ) : (
-                <div style={{ textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
-                  <p style={{ margin: '0 0 1rem', color: '#334155', fontWeight: 600 }}>
+                <div style={{ margin: 'auto', textAlign: 'center', padding: '2rem', maxWidth: '420px' }}>
+                  <p style={{ margin: '0 0 1rem', color: '#1e293b', fontWeight: 600 }}>
                     Inline browser preview is not supported for .{previewMaterial.fileType || 'this'} files.
                   </p>
                   <a

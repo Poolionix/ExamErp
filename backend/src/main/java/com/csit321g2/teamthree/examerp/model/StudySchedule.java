@@ -57,12 +57,32 @@ public class StudySchedule {
     @Column(name = "is_auto_planned")
     private Boolean autoPlanned = Boolean.FALSE;
 
+    @Column(nullable = false)
+    private boolean completed = false;
+
+    private LocalDateTime completedAt;
+
     @Column(columnDefinition = "TEXT")
     private String sourcesJson;
 
     @Transient
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private List<Map<String, Object>> sources;
+
+    @Transient
+    private Long materialId;
+
+    @Transient
+    private Long topicId;
+
+    @Transient
+    private String fileName;
+
+    @Transient
+    private String fileType;
+
+    @Transient
+    private String fileUrl;
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -176,6 +196,62 @@ public class StudySchedule {
 
     public void setAutoPlanned(Boolean autoPlanned) {
         this.autoPlanned = autoPlanned;
+    }
+
+    public boolean isCompleted() {
+        return completed;
+    }
+
+    public void setCompleted(boolean completed) {
+        this.completed = completed;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(LocalDateTime completedAt) {
+        this.completedAt = completedAt;
+    }
+
+    public Long getMaterialId() {
+        return materialId;
+    }
+
+    public void setMaterialId(Long materialId) {
+        this.materialId = materialId;
+    }
+
+    public Long getTopicId() {
+        return topicId;
+    }
+
+    public void setTopicId(Long topicId) {
+        this.topicId = topicId;
+    }
+
+    public String getFileName() {
+        return fileName;
+    }
+
+    public void setFileName(String fileName) {
+        this.fileName = fileName;
+    }
+
+    public String getFileType() {
+        return fileType;
+    }
+
+    public void setFileType(String fileType) {
+        this.fileType = fileType;
+    }
+
+    public String getFileUrl() {
+        return fileUrl;
+    }
+
+    public void setFileUrl(String fileUrl) {
+        this.fileUrl = fileUrl;
     }
 
     public String getSourcesJson() {

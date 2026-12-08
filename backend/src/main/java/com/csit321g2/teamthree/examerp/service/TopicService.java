@@ -3,13 +3,16 @@ package com.csit321g2.teamthree.examerp.service;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
 import com.csit321g2.teamthree.examerp.model.StudyMaterial;
+import com.csit321g2.teamthree.examerp.model.StudySchedule;
 import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
+import com.csit321g2.teamthree.examerp.repository.StudyScheduleRepository;
 import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 
 @Service
@@ -17,12 +20,15 @@ public class TopicService {
 
     private final TopicRepository topicRepository;
     private final StudyMaterialRepository studyMaterialRepository;
+    private final StudyScheduleRepository studyScheduleRepository;
 
     public TopicService(
             TopicRepository topicRepository,
-            StudyMaterialRepository studyMaterialRepository) {
+            StudyMaterialRepository studyMaterialRepository,
+            StudyScheduleRepository studyScheduleRepository) {
         this.topicRepository = topicRepository;
         this.studyMaterialRepository = studyMaterialRepository;
+        this.studyScheduleRepository = studyScheduleRepository;
     }
 
     public List<Topic> getAllTopics() {
@@ -46,9 +52,59 @@ public class TopicService {
         if (existing == null) {
             return null;
         }
+        if (completed && !hasCalendarSession(existing)) {
+            throw new IllegalStateException(
+                    "Schedule this topic in the Study Calendar first before marking it as completed.");
+        }
         existing.setCompleted(completed);
         Topic saved = topicRepository.save(existing);
         return enrichSingle(saved);
+    }
+
+    private boolean hasCalendarSession(Topic topic) {
+        if (topic == null || topic.getTopicId() == null) {
+            return false;
+        }
+        List<StudySchedule> schedules = topic.getUserId() != null
+                ? studyScheduleRepository.findByUserId(topic.getUserId())
+                : studyScheduleRepository.findAll();
+        if (schedules.isEmpty()) {
+            return false;
+        }
+
+        Topic enriched = enrichSingle(topic);
+        String topicKey = "\"topic:" + topic.getTopicId() + "\"";
+        String materialKey = enriched.getMaterialId() != null
+                ? "\"material:" + enriched.getMaterialId() + "\""
+                : null;
+        String cleanTopicName = topic.getTopicName() == null
+                ? ""
+                : topic.getTopicName().trim().toLowerCase(Locale.ROOT);
+        String cleanFileName = enriched.getFileName() == null
+                ? ""
+                : enriched.getFileName().replaceFirst("\\.[^/.]+$", "").trim().toLowerCase(Locale.ROOT);
+
+        for (StudySchedule schedule : schedules) {
+            String sourcesJson = schedule.getSourcesJson();
+            if (sourcesJson != null) {
+                if (sourcesJson.contains(topicKey)) {
+                    return true;
+                }
+                if (materialKey != null && sourcesJson.contains(materialKey)) {
+                    return true;
+                }
+            }
+            String schedTitle = schedule.getTitle() == null
+                    ? ""
+                    : schedule.getTitle().trim().toLowerCase(Locale.ROOT);
+            if (!cleanTopicName.isEmpty() && schedTitle.contains(cleanTopicName)) {
+                return true;
+            }
+            if (!cleanFileName.isEmpty() && schedTitle.contains(cleanFileName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Map<String, Object> getDashboardSummary(Long userId) {

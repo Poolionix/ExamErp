@@ -1,6 +1,7 @@
 package com.csit321g2.teamthree.examerp.service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -8,19 +9,31 @@ import java.util.Locale;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.csit321g2.teamthree.examerp.model.StudyMaterial;
 import com.csit321g2.teamthree.examerp.model.StudySchedule;
+import com.csit321g2.teamthree.examerp.model.Topic;
+import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
 import com.csit321g2.teamthree.examerp.repository.StudyScheduleRepository;
+import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class StudyScheduleService {
 
     private final StudyScheduleRepository studyScheduleRepository;
+    private final StudyMaterialRepository studyMaterialRepository;
+    private final TopicRepository topicRepository;
     private final ObjectMapper objectMapper;
 
-    public StudyScheduleService(StudyScheduleRepository studyScheduleRepository) {
+    public StudyScheduleService(
+            StudyScheduleRepository studyScheduleRepository,
+            StudyMaterialRepository studyMaterialRepository,
+            TopicRepository topicRepository) {
         this.studyScheduleRepository = studyScheduleRepository;
+        this.studyMaterialRepository = studyMaterialRepository;
+        this.topicRepository = topicRepository;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -29,17 +42,18 @@ public class StudyScheduleService {
         String cleanEnd = normalizeOptionalText(endDate);
         boolean hasRange = cleanStart != null && cleanEnd != null;
 
+        List<StudySchedule> rows;
         if (userId != null && hasRange) {
-            return studyScheduleRepository.findByUserIdAndDateBetweenOrderByDateAscStartTimeAsc(
+            rows = studyScheduleRepository.findByUserIdAndDateBetweenOrderByDateAscStartTimeAsc(
                     userId, cleanStart, cleanEnd);
+        } else if (userId != null) {
+            rows = studyScheduleRepository.findByUserIdOrderByDateAscStartTimeAsc(userId);
+        } else if (hasRange) {
+            rows = studyScheduleRepository.findByDateBetweenOrderByDateAscStartTimeAsc(cleanStart, cleanEnd);
+        } else {
+            rows = studyScheduleRepository.findAllByOrderByDateAscStartTimeAsc();
         }
-        if (userId != null) {
-            return studyScheduleRepository.findByUserIdOrderByDateAscStartTimeAsc(userId);
-        }
-        if (hasRange) {
-            return studyScheduleRepository.findByDateBetweenOrderByDateAscStartTimeAsc(cleanStart, cleanEnd);
-        }
-        return studyScheduleRepository.findAllByOrderByDateAscStartTimeAsc();
+        return enrichSchedules(rows, userId);
     }
 
     public StudySchedule createSchedule(StudySchedule schedule, Long userId) {
@@ -47,7 +61,7 @@ public class StudyScheduleService {
             throw new IllegalArgumentException("Schedule payload is required.");
         }
         prepareSchedule(schedule, userId);
-        return studyScheduleRepository.save(schedule);
+        return enrichSingle(studyScheduleRepository.save(schedule));
     }
 
     @Transactional
@@ -66,7 +80,8 @@ public class StudyScheduleService {
         if (prepared.isEmpty()) {
             return List.of();
         }
-        return studyScheduleRepository.saveAll(prepared);
+        List<StudySchedule> saved = studyScheduleRepository.saveAll(prepared);
+        return enrichSchedules(saved, userId);
     }
 
     public StudySchedule updateSchedule(Long scheduleId, StudySchedule updated) {
@@ -111,13 +126,32 @@ public class StudyScheduleService {
         if (updated.getAutoPlanned() != null) {
             existing.setAutoPlanned(updated.getAutoPlanned());
         }
+        if (updated.isCompleted() && !existing.isCompleted()) {
+            existing.setCompleted(true);
+            existing.setCompletedAt(LocalDateTime.now());
+        }
 
         String resolvedSourcesJson = resolveSourcesJson(updated);
         if (resolvedSourcesJson != null) {
             existing.setSourcesJson(resolvedSourcesJson);
         }
 
-        return studyScheduleRepository.save(existing);
+        return enrichSingle(studyScheduleRepository.save(existing));
+    }
+
+    public StudySchedule completeSchedule(Long scheduleId) {
+        if (scheduleId == null) {
+            return null;
+        }
+        StudySchedule existing = studyScheduleRepository.findById(scheduleId).orElse(null);
+        if (existing == null) {
+            return null;
+        }
+        existing.setCompleted(true);
+        if (existing.getCompletedAt() == null) {
+            existing.setCompletedAt(LocalDateTime.now());
+        }
+        return enrichSingle(studyScheduleRepository.save(existing));
     }
 
     public boolean deleteSchedule(Long scheduleId) {
@@ -145,6 +179,122 @@ public class StudyScheduleService {
         }
         studyScheduleRepository.deleteAll(toDelete);
         return toDelete.size();
+    }
+
+    private List<StudySchedule> enrichSchedules(List<StudySchedule> schedules, Long userId) {
+        if (schedules == null || schedules.isEmpty()) {
+            return schedules;
+        }
+        List<StudyMaterial> materials = userId != null
+                ? studyMaterialRepository.findByUserId(userId)
+                : studyMaterialRepository.findAll();
+        List<Topic> topics = userId != null
+                ? topicRepository.findByUserId(userId)
+                : topicRepository.findAll();
+
+        for (StudySchedule schedule : schedules) {
+            applyLinkedMetadata(schedule, materials, topics);
+        }
+        return schedules;
+    }
+
+    private StudySchedule enrichSingle(StudySchedule schedule) {
+        if (schedule == null) {
+            return null;
+        }
+        Long uid = schedule.getUserId();
+        List<StudyMaterial> materials = uid != null
+                ? studyMaterialRepository.findByUserId(uid)
+                : studyMaterialRepository.findAll();
+        List<Topic> topics = uid != null
+                ? topicRepository.findByUserId(uid)
+                : topicRepository.findAll();
+        applyLinkedMetadata(schedule, materials, topics);
+        return schedule;
+    }
+
+    private void applyLinkedMetadata(
+            StudySchedule schedule,
+            List<StudyMaterial> materials,
+            List<Topic> topics) {
+        Long matchedMatId = null;
+        Long matchedTopicId = null;
+
+        if (schedule.getSourcesJson() != null && !schedule.getSourcesJson().isBlank()) {
+            try {
+                JsonNode arr = objectMapper.readTree(schedule.getSourcesJson());
+                if (arr.isArray()) {
+                    for (JsonNode src : arr) {
+                        String key = src.path("key").asText("");
+                        if (key.startsWith("material:") && matchedMatId == null) {
+                            matchedMatId = parseIdSuffix(key.substring("material:".length()));
+                        } else if (key.startsWith("topic:") && matchedTopicId == null) {
+                            matchedTopicId = parseIdSuffix(key.substring("topic:".length()));
+                        }
+                    }
+                }
+            } catch (JsonProcessingException ignored) {
+            }
+        }
+
+        StudyMaterial matchedMat = null;
+        if (matchedMatId != null) {
+            for (StudyMaterial m : materials) {
+                if (matchedMatId.equals(m.getMaterialId())) {
+                    matchedMat = m;
+                    break;
+                }
+            }
+        }
+
+        if (matchedMat == null && matchedTopicId != null) {
+            for (StudyMaterial m : materials) {
+                if (matchedTopicId.equals(m.getTopicId())) {
+                    matchedMat = m;
+                    break;
+                }
+            }
+        }
+
+        if (matchedMat == null && schedule.getTitle() != null) {
+            String cleanTitle = schedule.getTitle().trim().toLowerCase(Locale.ROOT);
+            for (StudyMaterial m : materials) {
+                String fname = m.getFileName() == null ? "" : m.getFileName().replaceFirst("\\.[^/.]+$", "").trim().toLowerCase(Locale.ROOT);
+                if (!fname.isEmpty() && fname.equals(cleanTitle)) {
+                    matchedMat = m;
+                    break;
+                }
+            }
+        }
+
+        if (matchedTopicId == null && matchedMat != null && matchedMat.getTopicId() != null) {
+            matchedTopicId = matchedMat.getTopicId();
+        }
+        if (matchedTopicId == null && schedule.getTitle() != null) {
+            String cleanTitle = schedule.getTitle().trim().toLowerCase(Locale.ROOT);
+            for (Topic t : topics) {
+                if (t.getTopicName() != null && t.getTopicName().trim().toLowerCase(Locale.ROOT).equals(cleanTitle)) {
+                    matchedTopicId = t.getTopicId();
+                    break;
+                }
+            }
+        }
+
+        schedule.setTopicId(matchedTopicId);
+        if (matchedMat != null) {
+            schedule.setMaterialId(matchedMat.getMaterialId());
+            schedule.setFileName(matchedMat.getFileName());
+            schedule.setFileType(matchedMat.getFileType());
+            schedule.setFileUrl(matchedMat.getFileUrl());
+        }
+    }
+
+    private Long parseIdSuffix(String raw) {
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private void prepareSchedule(StudySchedule schedule, Long fallbackUserId) {
