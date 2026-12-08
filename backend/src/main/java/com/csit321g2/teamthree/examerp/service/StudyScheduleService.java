@@ -241,8 +241,38 @@ public class StudyScheduleService {
     @Transactional
     public int clearAutoPlannedSchedules(Long userId, String startDate, String endDate) {
         List<StudySchedule> candidates = getSchedules(userId, startDate, endDate);
+        List<Topic> topics = userId != null
+                ? topicRepository.findByUserId(userId)
+                : topicRepository.findAll();
+
+        List<Long> completedTopicIds = new ArrayList<>();
+        List<String> completedTitles = new ArrayList<>();
+        for (Topic topic : topics) {
+            if (topic.isCompleted()) {
+                if (topic.getTopicId() != null) {
+                    completedTopicIds.add(topic.getTopicId());
+                }
+                if (topic.getTopicName() != null && !topic.getTopicName().isBlank()) {
+                    completedTitles.add(topic.getTopicName().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+
         List<StudySchedule> toDelete = new ArrayList<>();
         for (StudySchedule schedule : candidates) {
+            if (schedule.isCompleted()) {
+                continue;
+            }
+            if (schedule.getTopicId() != null && completedTopicIds.contains(schedule.getTopicId())) {
+                continue;
+            }
+            String cleanTitle = schedule.getTitle() == null
+                    ? ""
+                    : schedule.getTitle().trim().toLowerCase(Locale.ROOT);
+            if (!cleanTitle.isEmpty() && completedTitles.contains(cleanTitle)) {
+                continue;
+            }
+
             boolean flaggedAuto = Boolean.TRUE.equals(schedule.getAutoPlanned());
             String cid = schedule.getClientId();
             boolean clientAuto = cid != null && cid.startsWith("auto-");

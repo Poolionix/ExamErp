@@ -1161,18 +1161,47 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     }
   };
 
+  const completedTopicLookup = useMemo(() => {
+    const ids = new Set();
+    const titles = new Set();
+    topics.forEach((t) => {
+      if (t?.completed) {
+        if (t.topicId != null) ids.add(Number(t.topicId));
+        const clean = String(t.topicName || '').trim().toLowerCase();
+        if (clean) titles.add(clean);
+      }
+    });
+    return { ids, titles };
+  }, [topics]);
+
+  const isClearableAutoBlock = useCallback(
+    (ev) => {
+      if (!isAutoPlannedBlock(ev)) return false;
+      if (ev?.completed) return false;
+      if (ev?.topicId != null && completedTopicLookup.ids.has(Number(ev.topicId))) {
+        return false;
+      }
+      const cleanTitle = String(ev?.title || '').trim().toLowerCase();
+      if (cleanTitle && completedTopicLookup.titles.has(cleanTitle)) {
+        return false;
+      }
+      return true;
+    },
+    [completedTopicLookup]
+  );
+
   const autoCountInWeek = useMemo(() => {
     const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
     return customBlocks.filter(
-      (ev) => weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)
+      (ev) => weekIsoSet.has(ev?.date) && isClearableAutoBlock(ev)
     ).length;
-  }, [weekDays, customBlocks]);
+  }, [weekDays, customBlocks, isClearableAutoBlock]);
 
   const handleClearAutoPlanWeek = async () => {
     if (isAutoPlanning) return;
     const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
     const toRemove = customBlocks.filter(
-      (ev) => weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)
+      (ev) => weekIsoSet.has(ev?.date) && isClearableAutoBlock(ev)
     );
     if (toRemove.length === 0) return;
 
@@ -1185,7 +1214,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       await clearAutoPlannedSchedulesApi(userId, weekStartIso, weekEndIso);
 
       setCustomBlocks((prev) =>
-        prev.filter((ev) => !(weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)))
+        prev.filter((ev) => !(weekIsoSet.has(ev?.date) && isClearableAutoBlock(ev)))
       );
       await syncRemoteData();
       window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
