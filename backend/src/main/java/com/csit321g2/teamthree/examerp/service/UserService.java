@@ -13,8 +13,14 @@ import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.csit321g2.teamthree.examerp.model.ExamProfile;
+import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.model.User;
+import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
+import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
+import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 import com.csit321g2.teamthree.examerp.repository.UserRepository;
 
 @Service
@@ -24,13 +30,24 @@ public class UserService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
+    private final ExamProfileRepository examProfileRepository;
+    private final StudyMaterialRepository studyMaterialRepository;
+    private final TopicRepository topicRepository;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
 
     @Value("${spring.mail.username:}")
     private String mailFrom;
 
-    public UserService(UserRepository userRepository, ObjectProvider<JavaMailSender> mailSenderProvider) {
+    public UserService(
+            UserRepository userRepository,
+            ExamProfileRepository examProfileRepository,
+            StudyMaterialRepository studyMaterialRepository,
+            TopicRepository topicRepository,
+            ObjectProvider<JavaMailSender> mailSenderProvider) {
         this.userRepository = userRepository;
+        this.examProfileRepository = examProfileRepository;
+        this.studyMaterialRepository = studyMaterialRepository;
+        this.topicRepository = topicRepository;
         this.mailSenderProvider = mailSenderProvider;
     }
 
@@ -57,6 +74,9 @@ public class UserService {
             user.setUsername(user.getUsername().trim().toLowerCase(Locale.ROOT));
         }
 
+        user.setRole("STUDENT");
+        user.setActive(Boolean.TRUE);
+
         return userRepository.save(user);
     }
 
@@ -68,16 +88,37 @@ public class UserService {
         return userRepository.findById(id).orElse(null);
     }
 
-    public User loginUser(String username, String password) {
-        if (username == null || username.isBlank() || password == null) {
+    public User findByIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
             return null;
         }
-        String trimmed = username.trim();
+        String trimmed = identifier.trim();
         User user = userRepository.findByUsername(trimmed);
         if (user == null) {
             user = userRepository.findByEmail(trimmed);
         }
+        if (user == null) {
+            user = userRepository.findAll().stream()
+                    .filter(u -> trimmed.equalsIgnoreCase(u.getUsername() == null ? "" : u.getUsername().trim())
+                            || trimmed.equalsIgnoreCase(u.getEmail() == null ? "" : u.getEmail().trim()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        return user;
+    }
+
+    public User loginUser(String username, String password) {
+        if (username == null || username.isBlank() || password == null) {
+            return null;
+        }
+        User user = findByIdentifier(username);
         if (user != null && user.getPassword() != null && user.getPassword().equals(password)) {
+            if (!user.isActiveAccount()) {
+                throw new IllegalStateException("Your account has been deactivated. Contact System Admin.");
+            }
+            String role = "ADMIN".equalsIgnoreCase(user.getRole()) ? "ADMIN" : "STUDENT";
+            user.setRole(role);
+            user.setActive(Boolean.TRUE);
             return user;
         }
         return null;
@@ -91,17 +132,17 @@ public class UserService {
         if (updatedUser.getFullName() != null) {
             existingUser.setFullName(updatedUser.getFullName());
         }
-        if (updatedUser.getUsername() != null) {
-            existingUser.setUsername(updatedUser.getUsername());
+        if (updatedUser.getUsername() != null && !updatedUser.getUsername().isBlank()) {
+            existingUser.setUsername(updatedUser.getUsername().trim().toLowerCase(Locale.ROOT));
         }
         if (updatedUser.getPassword() != null && !updatedUser.getPassword().isBlank()) {
             existingUser.setPassword(updatedUser.getPassword());
         }
-        if (updatedUser.getEmail() != null) {
-            existingUser.setEmail(updatedUser.getEmail());
+        if (updatedUser.getEmail() != null && !updatedUser.getEmail().isBlank()) {
+            existingUser.setEmail(updatedUser.getEmail().trim().toLowerCase(Locale.ROOT));
         }
-        if (updatedUser.getRole() != null) {
-            existingUser.setRole(updatedUser.getRole());
+        if (!"ADMIN".equalsIgnoreCase(existingUser.getRole())) {
+            existingUser.setRole("STUDENT");
         }
         return userRepository.save(existingUser);
     }
@@ -123,11 +164,7 @@ public class UserService {
         if (emailOrUsername == null || emailOrUsername.isBlank()) {
             return false;
         }
-        String trimmed = emailOrUsername.trim();
-        User user = userRepository.findByEmail(trimmed);
-        if (user == null) {
-            user = userRepository.findByUsername(trimmed);
-        }
+        User user = findByIdentifier(emailOrUsername);
         if (user == null) {
             return false;
         }
@@ -139,7 +176,7 @@ public class UserService {
 
         String targetEmail = (user.getEmail() != null && !user.getEmail().isBlank())
                 ? user.getEmail()
-                : trimmed;
+                : emailOrUsername.trim();
 
         JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
         if (mailSender != null && mailFrom != null && !mailFrom.isBlank() && targetEmail.contains("@")) {
@@ -175,11 +212,7 @@ public class UserService {
             return "New password must be at least 8 characters.";
         }
 
-        String trimmed = emailOrUsername.trim();
-        User user = userRepository.findByEmail(trimmed);
-        if (user == null) {
-            user = userRepository.findByUsername(trimmed);
-        }
+        User user = findByIdentifier(emailOrUsername);
         if (user == null) {
             return "No account found with that email address.";
         }
@@ -197,7 +230,37 @@ public class UserService {
         return "OK";
     }
 
+    @Transactional
     public void deleteUser(Long id) {
+        User existingUser = userRepository.findById(id).orElse(null);
+        if (existingUser == null) {
+            throw new IllegalArgumentException("User not found.");
+        }
+        if ("ADMIN".equalsIgnoreCase(existingUser.getRole())) {
+            throw new IllegalArgumentException("The System Admin account cannot be deleted.");
+        }
+
+        List<Topic> userTopics = topicRepository.findByUserId(id);
+        if (!userTopics.isEmpty()) {
+            topicRepository.deleteAll(userTopics);
+        }
+
+        List<ExamProfile> userProfiles = examProfileRepository.findByUser_Id(id);
+        for (ExamProfile profile : userProfiles) {
+            List<Topic> profileTopics = topicRepository.findByExamProfile_ProfileId(profile.getProfileId());
+            if (!profileTopics.isEmpty()) {
+                topicRepository.deleteAll(profileTopics);
+            }
+        }
+        if (!userProfiles.isEmpty()) {
+            examProfileRepository.deleteAll(userProfiles);
+        }
+
+        var userMaterials = studyMaterialRepository.findByUserId(id);
+        if (!userMaterials.isEmpty()) {
+            studyMaterialRepository.deleteAll(userMaterials);
+        }
+
         userRepository.deleteById(id);
     }
 }

@@ -36,6 +36,10 @@ public class StudyMaterialService {
         if (material.getUploadedAt() == null) {
             material.setUploadedAt(LocalDateTime.now());
         }
+        if (material.getModerationStatus() == null || material.getModerationStatus().isBlank()) {
+            boolean ready = material.getExtractedText() != null && material.getExtractedText().trim().length() >= 25;
+            material.setModerationStatus(ready ? "Approved" : "Flagged for review");
+        }
         return studyMaterialRepository.save(material);
     }
 

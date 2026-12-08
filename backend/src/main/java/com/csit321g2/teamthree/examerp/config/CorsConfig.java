@@ -39,6 +39,8 @@ public class CorsConfig {
                 "Accept",
                 "Origin",
                 "X-Requested-With",
+                "X-Admin-User-Id",
+                "X-User-Id",
                 "Access-Control-Request-Method",
                 "Access-Control-Request-Headers"
         ));

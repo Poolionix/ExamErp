@@ -87,6 +87,14 @@ public class QuizGeneratorService {
         this.objectMapper = new ObjectMapper();
     }
 
+    public boolean isApiKeyConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    public String getConfiguredModel() {
+        return model == null || model.isBlank() ? "gemini-3.5-flash-lite" : model.trim();
+    }
+
     public JsonNode generateQuizFromText(String extractedText, int numQuestions) {
         return generateQuizResult(extractedText, numQuestions, "Medium").quizJson();
     }

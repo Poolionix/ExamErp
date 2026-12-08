@@ -63,19 +63,31 @@ public class UserController {
                 ? user.getUsername()
                 : (user != null ? user.getEmail() : null);
 
-        User loggedIn = userService.loginUser(identifier, user != null ? user.getPassword() : null);
-        if (loggedIn == null) {
+        try {
+            User loggedIn = userService.loginUser(identifier, user != null ? user.getPassword() : null);
+            if (loggedIn == null) {
+                return ResponseEntity
+                        .status(HttpStatus.UNAUTHORIZED)
+                        .body(Map.of("message", "Invalid email or password."));
+            }
+            return ResponseEntity.ok(loggedIn);
+        } catch (IllegalStateException ex) {
             return ResponseEntity
-                    .status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("message", "Invalid email or password."));
+                    .status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", ex.getMessage()));
         }
-        return ResponseEntity.ok(loggedIn);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<String> deleteUser(@PathVariable Long id) {
-        userService.deleteUser(id);
-        return ResponseEntity.ok("User deleted successfully with ID: " + id);
+    public ResponseEntity<?> deleteUser(@PathVariable Long id) {
+        try {
+            userService.deleteUser(id);
+            return ResponseEntity.ok("User deleted successfully with ID: " + id);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity
+                    .status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("message", ex.getMessage()));
+        }
     }
 
     @PutMapping("/{id}")

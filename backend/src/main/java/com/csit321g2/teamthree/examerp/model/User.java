@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -37,7 +38,11 @@ public class User {
     private String password;
 
     private String email;
-    private String role;
+
+    @Column(length = 20)
+    private String role = "STUDENT";
+
+    private Boolean active = Boolean.TRUE;
 
     @ToString.Exclude
     @JsonIgnore
@@ -45,4 +50,8 @@ public class User {
 
     @JsonIgnore
     private LocalDateTime resetCodeExpiresAt;
+
+    public boolean isActiveAccount() {
+        return !Boolean.FALSE.equals(active);
+    }
 }

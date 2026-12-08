@@ -32,6 +32,11 @@ const DiagnosticQuizView = lazy(() => import('./components/DiagnosticQuiz'));
 const StudyCalendarView = lazy(() => import('./components/StudyCalendar'));
 const PersonalizedPlan = lazy(() => import('./components/PersonalizedPlan'));
 const MyProfile = lazy(() => import('./components/MyProfile'));
+const AdminWorkspace = lazy(() => import('./components/AdminWorkspace'));
+
+function isAdminUser(user) {
+  return String(user?.role || '').trim().toUpperCase() === 'ADMIN';
+}
 
 const AUTH_SESSION_KEY = 'examerp_auth_user_v1';
 const VIEW_SESSION_KEY = 'examerp_current_view_v1';
@@ -58,6 +63,7 @@ function readSavedView() {
 export default function App() {
   const [currentUser, setCurrentUser] = useState(() => readSavedAuthUser());
   const isAuthenticated = Boolean(currentUser);
+  const isAdmin = isAdminUser(currentUser);
   const [authView, setAuthView] = useState('login');
 
   const [currentView, setCurrentView] = useState(() => readSavedView());
@@ -85,7 +91,18 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (typeof window === 'undefined') return;
+    if (isAuthenticated && isAdmin) {
+      if (window.location.pathname !== '/admin') {
+        window.history.replaceState(null, '', '/admin');
+      }
+    } else if (window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [isAuthenticated, isAdmin]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isAdmin) {
       return undefined;
     }
 
@@ -121,10 +138,10 @@ export default function App() {
       window.removeEventListener('storage', syncNotices);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isAuthenticated, currentUserId]);
+  }, [isAuthenticated, isAdmin, currentUserId]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isAdmin) return;
     migrateLegacyStorageForUser(currentUser);
     let cancelled = false;
 
@@ -151,7 +168,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, currentUserId, currentUser]);
+  }, [isAuthenticated, isAdmin, currentUserId, currentUser]);
 
   const handleToggleTheme = () => {
     setDarkMode((prev) => !prev);
@@ -213,6 +230,18 @@ export default function App() {
     } catch (err) {
       void err;
     }
+    if (isAdminUser(rawUser)) {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/admin');
+      }
+      setEndedNotices([]);
+      setExams([]);
+      setCurrentUser(rawUser);
+      return;
+    }
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/');
+    }
     migrateLegacyStorageForUser(rawUser);
     syncEndedExamProfiles(new Date());
     setEndedNotices(getActiveEndedExamNotices());
@@ -227,6 +256,9 @@ export default function App() {
       sessionStorage.removeItem(VIEW_SESSION_KEY);
     } catch (err) {
       void err;
+    }
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/');
     }
     setShowLogoutConfirm(false);
     setIsMobileMenuOpen(false);
@@ -267,6 +299,55 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             onSwitchToLogin={() => setAuthView('login')}
           />
+        )}
+      </div>
+    );
+  }
+
+  if (isAdmin) {
+    return (
+      <div className={darkMode ? 'app-container dark' : 'app-container'}>
+        <Suspense fallback={<div style={{ padding: '2rem', opacity: 0.7 }}>Loading Admin Workspace...</div>}>
+          <AdminWorkspace
+            currentUser={currentUser}
+            darkMode={darkMode}
+            onToggleTheme={handleToggleTheme}
+            onLogout={requestLogout}
+          />
+        </Suspense>
+        {showLogoutConfirm && (
+          <div
+            className="logout-modal-backdrop"
+            onClick={() => setShowLogoutConfirm(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-confirm-title"
+          >
+            <div className="logout-modal-card" onClick={(e) => e.stopPropagation()}>
+              <h3 id="logout-confirm-title" className="logout-modal-title">
+                Are you sure you want to logout?
+              </h3>
+              <p className="logout-modal-sub">
+                You will be signed out of your current ExamErp session.
+              </p>
+              <div className="logout-modal-actions">
+                <button
+                  type="button"
+                  className="logout-cancel-btn"
+                  onClick={() => setShowLogoutConfirm(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="logout-confirm-btn"
+                  onClick={handleLogout}
+                >
+                  Sign out
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

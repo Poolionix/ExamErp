@@ -20,7 +20,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.csit321g2.teamthree.examerp.model.QuizGenerationLog;
 import com.csit321g2.teamthree.examerp.model.StudyMaterial;
+import com.csit321g2.teamthree.examerp.repository.QuizGenerationLogRepository;
 import com.csit321g2.teamthree.examerp.service.MaterialExtractorService;
 import com.csit321g2.teamthree.examerp.service.QuizGeneratorService;
 import com.csit321g2.teamthree.examerp.service.QuizGeneratorService.QuizGenerationResult;
@@ -41,15 +43,18 @@ public class QuizController {
     private final MaterialExtractorService extractorService;
     private final QuizGeneratorService quizGeneratorService;
     private final StudyMaterialService studyMaterialService;
+    private final QuizGenerationLogRepository quizGenerationLogRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public QuizController(
             MaterialExtractorService extractorService,
             QuizGeneratorService quizGeneratorService,
-            StudyMaterialService studyMaterialService) {
+            StudyMaterialService studyMaterialService,
+            QuizGenerationLogRepository quizGenerationLogRepository) {
         this.extractorService = extractorService;
         this.quizGeneratorService = quizGeneratorService;
         this.studyMaterialService = studyMaterialService;
+        this.quizGenerationLogRepository = quizGenerationLogRepository;
     }
 
     @PostMapping("/generate-from-file")
@@ -69,7 +74,7 @@ public class QuizController {
             }
 
             return ResponseEntity.ok(
-                    buildQuizResponse(file.getOriginalFilename(), text, clampQuestionCount(numQuestions), difficulty));
+                    buildQuizResponse(file.getOriginalFilename(), null, text, clampQuestionCount(numQuestions), difficulty));
         } catch (IOException | TikaException | IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Quiz generation failed: " + e.getMessage()));
@@ -95,7 +100,7 @@ public class QuizController {
             }
 
             return ResponseEntity.ok(
-                    buildQuizResponse(material.getFileName(), text, clampQuestionCount(numQuestions), difficulty));
+                    buildQuizResponse(material.getFileName(), material.getMaterialId(), text, clampQuestionCount(numQuestions), difficulty));
         } catch (DataAccessException | IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Quiz generation failed: " + e.getMessage()));
@@ -106,10 +111,14 @@ public class QuizController {
         return Math.min(Math.max(numQuestions, 1), 15);
     }
 
-    private Map<String, Object> buildQuizResponse(String fileName, String text, int safeCount, String difficulty) {
+    private Map<String, Object> buildQuizResponse(
+            String fileName,
+            Long materialId,
+            String text,
+            int safeCount,
+            String difficulty) {
         ArrayNode validQuestions;
         boolean usedFallback;
-        
 
         try {
             QuizGenerationResult result = quizGeneratorService.generateQuizResult(text, safeCount, difficulty);
@@ -127,6 +136,9 @@ public class QuizController {
             usedFallback = true;
         }
 
+        String source = usedFallback ? "fallback" : "gemini";
+        saveGenerationLog(fileName, materialId, source, difficulty, validQuestions);
+
         ObjectNode quizNode = objectMapper.createObjectNode();
         quizNode.set("questions", validQuestions);
 
@@ -134,9 +146,42 @@ public class QuizController {
         Map<String, Object> responseBody = new LinkedHashMap<>();
         responseBody.put("fileName", fileName);
         responseBody.put("difficulty", difficulty);
-        responseBody.put("source", usedFallback ? "fallback" : "gemini");
+        responseBody.put("source", source);
         responseBody.put("quiz", quizMap);
         return responseBody;
+    }
+
+    private void saveGenerationLog(
+            String fileName,
+            Long materialId,
+            String source,
+            String difficulty,
+            ArrayNode validQuestions) {
+        try {
+            int totalQuestions = validQuestions != null ? validQuestions.size() : 0;
+            int groundedCount = 0;
+            if (validQuestions != null) {
+                for (JsonNode qNode : validQuestions) {
+                    String quote = qNode.path("sourceQuote").asText("").trim();
+                    if (!quote.isEmpty()) {
+                        groundedCount++;
+                    }
+                }
+            }
+            if (groundedCount == 0 && totalQuestions > 0 && "gemini".equals(source)) {
+                groundedCount = totalQuestions;
+            }
+            QuizGenerationLog entry = new QuizGenerationLog();
+            entry.setFileName(fileName == null || fileName.isBlank() ? "Uploaded file" : fileName);
+            entry.setMaterialId(materialId);
+            entry.setSource(source);
+            entry.setDifficulty(difficulty);
+            entry.setQuestionCount(totalQuestions);
+            entry.setGroundedCount(groundedCount);
+            quizGenerationLogRepository.save(entry);
+        } catch (DataAccessException ex) {
+            log.warn("Could not persist quiz generation log: {}", ex.getMessage());
+        }
     }
 
     private ArrayNode extractValidQuestions(JsonNode node) {

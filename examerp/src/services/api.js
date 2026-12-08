@@ -4,8 +4,8 @@ const ENV_API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 const API_BASE_URL = import.meta.env.DEV
   ? '/api'
   : ENV_API_BASE_URL && !ENV_API_BASE_URL.includes('xxxx')
-  ? ENV_API_BASE_URL
-  : 'http://localhost:8086/api';
+    ? ENV_API_BASE_URL
+    : 'http://localhost:8086/api';
 const DARK_MODE_STORAGE_KEY = 'examerp_dark_mode_v1';
 const THEME_CHANGED_EVENT = 'examerp:theme-changed';
 
@@ -80,11 +80,13 @@ export async function loginUser(credentials) {
     body: JSON.stringify(credentials),
   });
 
+  const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
-    throw new Error('Login failed');
+    throw new Error(data.message || 'Invalid email or password.');
   }
 
-  return await response.json();
+  return data;
 }
 
 export async function registerUser(userData) {
@@ -311,5 +313,216 @@ export async function generateQuizFromMaterial(materialId, numQuestions = 5, dif
     throw new Error(data.message || 'Failed to generate quiz from material');
   }
 
+  return data;
+}
+
+export async function getStudySchedules(userId = getStoredUserId(), startDate, endDate) {
+  const params = new URLSearchParams();
+  if (userId) params.set('userId', userId);
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+  const query = params.toString() ? `?${params.toString()}` : '';
+
+  const response = await fetch(`${API_BASE_URL}/study-schedules${query}`);
+  if (!response.ok) {
+    throw new Error('Failed to fetch study schedules');
+  }
+  return await response.json();
+}
+
+export async function createStudySchedule(scheduleData, userId = getStoredUserId()) {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  const response = await fetch(`${API_BASE_URL}/study-schedules${query}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(scheduleData),
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to save study schedule');
+  }
+
+  return await response.json();
+}
+
+export async function createStudySchedulesBatch(schedules, userId = getStoredUserId()) {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  const response = await fetch(`${API_BASE_URL}/study-schedules/batch${query}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(schedules),
+  });
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to save auto-planned schedules');
+  }
+
+  return await response.json();
+}
+
+export async function updateStudyScheduleApi(scheduleId, scheduleData) {
+  const response = await fetch(`${API_BASE_URL}/study-schedules/${scheduleId}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(scheduleData),
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to update study schedule');
+  }
+
+  return await response.json();
+}
+
+export async function deleteStudyScheduleApi(scheduleId) {
+  const response = await fetch(`${API_BASE_URL}/study-schedules/${scheduleId}`, {
+    method: 'DELETE',
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to delete study schedule');
+  }
+
+  return await response.text();
+}
+
+export async function clearAutoPlannedSchedulesApi(userId = getStoredUserId(), startDate, endDate) {
+  const params = new URLSearchParams();
+  if (userId) params.set('userId', userId);
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+
+  const response = await fetch(`${API_BASE_URL}/study-schedules/auto-plan?${params.toString()}`, {
+    method: 'DELETE',
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to clear auto-planned schedules');
+  }
+
+  return await response.json();
+}
+
+function buildAdminHeaders(extra = {}) {
+  const headers = { ...extra };
+  const adminId = getStoredUserId();
+  if (adminId) {
+    headers['X-Admin-User-Id'] = String(adminId);
+  }
+  return headers;
+}
+
+export async function getAdminOverview(days = 30) {
+  const response = await fetch(
+    `${API_BASE_URL}/admin/overview?days=${encodeURIComponent(days)}`,
+    { headers: buildAdminHeaders() }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load admin overview');
+  }
+  return data;
+}
+
+export async function getAdminUsers({ search = '', status = 'all', role = 'all' } = {}) {
+  const params = new URLSearchParams();
+  if (search.trim()) params.set('search', search.trim());
+  if (status && status !== 'all') params.set('status', status);
+  if (role && role !== 'all') params.set('role', role);
+  const query = params.toString() ? `?${params.toString()}` : '';
+
+  const response = await fetch(`${API_BASE_URL}/admin/users${query}`, {
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load user accounts');
+  }
+  return data;
+}
+
+export async function toggleAdminUserStatus(userId, active) {
+  const response = await fetch(`${API_BASE_URL}/admin/users/${userId}/status`, {
+    method: 'PATCH',
+    headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(typeof active === 'boolean' ? { active } : {}),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to update user status');
+  }
+  return data;
+}
+
+export async function deleteAdminUser(userId) {
+  const response = await fetch(`${API_BASE_URL}/admin/users/${userId}`, {
+    method: 'DELETE',
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to delete user');
+  }
+  return data;
+}
+
+export async function getAdminMaterials({ search = '', readiness = 'all', moderation = 'all' } = {}) {
+  const params = new URLSearchParams();
+  if (search.trim()) params.set('search', search.trim());
+  if (readiness && readiness !== 'all') params.set('readiness', readiness);
+  if (moderation && moderation !== 'all') params.set('moderation', moderation);
+  const query = params.toString() ? `?${params.toString()}` : '';
+
+  const response = await fetch(`${API_BASE_URL}/admin/materials${query}`, {
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load study materials');
+  }
+  return data;
+}
+
+export async function updateAdminMaterialModeration(materialId, moderationStatus) {
+  const response = await fetch(`${API_BASE_URL}/admin/materials/${materialId}/moderation`, {
+    method: 'PATCH',
+    headers: buildAdminHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(moderationStatus ? { moderationStatus } : {}),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to update moderation status');
+  }
+  return data;
+}
+
+export async function deleteAdminMaterial(materialId) {
+  const response = await fetch(`${API_BASE_URL}/admin/materials/${materialId}`, {
+    method: 'DELETE',
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to delete study material');
+  }
+  return data;
+}
+
+export async function getAdminQuizLogs() {
+  const response = await fetch(`${API_BASE_URL}/admin/quiz-logs`, {
+    headers: buildAdminHeaders(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to load quiz logs');
+  }
   return data;
 }

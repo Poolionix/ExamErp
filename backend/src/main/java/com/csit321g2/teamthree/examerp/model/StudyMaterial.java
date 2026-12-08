@@ -28,6 +28,9 @@ public class StudyMaterial {
     @Column(columnDefinition = "LONGTEXT")
     private String extractedText;
 
+    @Column(length = 40)
+    private String moderationStatus;
+
     public Long getMaterialId() {
         return materialId;
     }
@@ -98,5 +101,13 @@ public class StudyMaterial {
 
     public void setExtractedText(String extractedText) {
         this.extractedText = extractedText;
+    }
+
+    public String getModerationStatus() {
+        return moderationStatus;
+    }
+
+    public void setModerationStatus(String moderationStatus) {
+        this.moderationStatus = moderationStatus;
     }
 }

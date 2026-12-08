@@ -47,8 +47,8 @@ export default function Login({ isDarkMode, onToggleTheme, onLoginSuccess, onSwi
       if (onLoginSuccess) {
         onLoginSuccess(userData);
       }
-    } catch {
-      setError('Invalid email or password. Please try again.');
+    } catch (err) {
+      setError(err?.message || 'Invalid email or password. Please try again.');
     } finally {
       setLoading(false);
     }
