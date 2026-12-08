@@ -39,13 +39,23 @@ function formatShortDate(dateValue) {
   });
 }
 
-function formatAttemptTopicTitle(attempt) {
-  const rawLabel = String(attempt?.examProfileLabel || '').trim();
-  const cleanedLabel = rawLabel
-    .replace(/\s*[—-]\s*FINAL[\s-]*EXAM\b/gi, '')
-    .split(/\s*[—-]\s*/)[0]
-    .trim();
+function formatAttemptTopicTitle(attempt, materials = []) {
   const topicTitle = String(attempt?.topicTitle || 'Diagnostic Quiz').trim();
+  const matchedMat = (Array.isArray(materials) ? materials : []).find((m) => {
+    if (attempt?.materialId != null && Number(m?.materialId) === Number(attempt.materialId)) {
+      return true;
+    }
+    return m?.fileName && String(m.fileName).trim().toLowerCase() === topicTitle.toLowerCase();
+  });
+  if (matchedMat) {
+    const matCode = String(matchedMat.courseCode || '').trim().toUpperCase();
+    return matCode && matCode !== 'FILE' ? `${matCode} — ${topicTitle}` : topicTitle;
+  }
+  const rawLabel = String(attempt?.examProfileLabel || '').trim();
+  if (/final[\s-]*exam/i.test(rawLabel)) {
+    return topicTitle;
+  }
+  const cleanedLabel = rawLabel.split(/\s*[—-]\s*/)[0].trim();
   return cleanedLabel ? `${cleanedLabel} — ${topicTitle}` : topicTitle;
 }
 
@@ -1323,7 +1333,7 @@ export default function AdminWorkspace({
                                     )}
                                   </td>
                                   <td>
-                                    {formatAttemptTopicTitle(attempt)}
+                                    {formatAttemptTopicTitle(attempt, materials)}
                                   </td>
                                   <td>{attempt.difficulty}</td>
                                   <td>
@@ -1454,7 +1464,7 @@ export default function AdminWorkspace({
                                     )}
                                   </td>
                                   <td>
-                                    {formatAttemptTopicTitle(attempt)}
+                                    {formatAttemptTopicTitle(attempt, materials)}
                                   </td>
                                   <td>{attempt.difficulty}</td>
                                   <td>

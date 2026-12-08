@@ -143,7 +143,7 @@ public class QuizAttemptService {
     private Map<String, Object> toDto(QuizAttempt attempt) {
         User student = attempt.getUser();
         ExamProfile profile = attempt.getExamProfile();
-        String profileLabel = resolveCleanCategoryLabel(attempt, profile);
+        String profileLabel = resolveCleanCategoryLabel(attempt);
         boolean isGemini = QuizGeneratorService.SOURCE_GEMINI.equalsIgnoreCase(attempt.getSource());
 
         Map<String, Object> dto = new LinkedHashMap<>();
@@ -165,25 +165,34 @@ public class QuizAttemptService {
         return dto;
     }
 
-    private String resolveCleanCategoryLabel(QuizAttempt attempt, ExamProfile profile) {
+    private String resolveCleanCategoryLabel(QuizAttempt attempt) {
+        StudyMaterial mat = null;
         Long materialId = attempt.getMaterialId();
         if (materialId != null) {
-            StudyMaterial mat = studyMaterialRepository.findById(materialId).orElse(null);
-            if (mat != null) {
-                String code = mat.getCourseCode() == null ? "" : mat.getCourseCode().trim().toUpperCase(Locale.ROOT);
-                return !code.isEmpty() && !"FILE".equals(code) ? code : "";
+            mat = studyMaterialRepository.findById(materialId).orElse(null);
+        }
+        if (mat == null && attempt.getUser() != null && attempt.getUser().getId() != null && attempt.getTopicTitle() != null) {
+            String topicName = attempt.getTopicTitle().trim();
+            for (StudyMaterial candidate : studyMaterialRepository.findByUserId(attempt.getUser().getId())) {
+                if (candidate.getFileName() != null && candidate.getFileName().trim().equalsIgnoreCase(topicName)) {
+                    mat = candidate;
+                    break;
+                }
             }
         }
-        String raw = attempt.getExamProfileLabel();
-        if ((raw == null || raw.isBlank()) && profile != null) {
-            raw = profile.getExamName();
+        if (mat != null) {
+            String code = mat.getCourseCode() == null ? "" : mat.getCourseCode().trim().toUpperCase(Locale.ROOT);
+            return !code.isEmpty() && !"FILE".equals(code) ? code : "";
         }
+        String raw = attempt.getExamProfileLabel();
         if (raw == null || raw.isBlank()) {
             return "";
         }
-        String cleaned = raw.replaceAll("(?i)\\s*[—-]\\s*FINAL[\\s-]*EXAM\\b", "").trim();
-        String[] parts = cleaned.split("\\s*[—-]\\s*");
-        return parts.length > 0 ? parts[0].trim() : cleaned;
+        if (raw.toUpperCase(Locale.ROOT).contains("FINAL-EXAM") || raw.toUpperCase(Locale.ROOT).contains("FINAL EXAM")) {
+            return "";
+        }
+        String[] parts = raw.trim().split("\\s*[—-]\\s*");
+        return parts.length > 0 ? parts[0].trim() : raw.trim();
     }
 
     private String normalizeText(Object val) {
