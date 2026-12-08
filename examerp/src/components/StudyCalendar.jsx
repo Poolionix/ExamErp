@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getMaterials, getTopics } from '../services/api';
+import {
+  clearAutoPlannedSchedulesApi,
+  createStudySchedule,
+  createStudySchedulesBatch,
+  deleteStudyScheduleApi,
+  getMaterials,
+  getStudySchedules,
+  getTopics,
+  updateStudyScheduleApi,
+} from '../services/api';
 import { getItemConfidence } from '../utils/confidenceStore';
 import {
   filterItemsByCurrentUser,
+  getStoredUserId,
   getUserStorageKey,
   readUserJson,
   writeUserJson,
@@ -260,6 +270,32 @@ function resolveCardStyle(priorityType, activityType) {
   return 'study-block-card';
 }
 
+function isAutoPlannedBlock(ev) {
+  return Boolean(ev?.autoPlanned) || String(ev?.clientId || ev?.id || '').startsWith('auto-');
+}
+
+function normalizeBackendSchedule(row) {
+  let parsedSources = [];
+  if (Array.isArray(row?.sources)) {
+    parsedSources = row.sources;
+  } else if (typeof row?.sourcesJson === 'string' && row.sourcesJson.trim()) {
+    try {
+      const parsed = JSON.parse(row.sourcesJson);
+      if (Array.isArray(parsed)) parsedSources = parsed;
+    } catch {
+      parsedSources = [];
+    }
+  }
+
+  return {
+    ...row,
+    id: row.scheduleId ?? row.id,
+    scheduleId: row.scheduleId ?? null,
+    autoPlanned: isAutoPlannedBlock(row),
+    sources: parsedSources,
+  };
+}
+
 export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
   const [now, setNow] = useState(() => new Date());
   const [weekStartDate, setWeekStartDate] = useState(() => getStartOfWeek(new Date()));
@@ -280,15 +316,20 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
   const [blockActivity, setBlockActivity] = useState('review');
   const [blockType, setBlockType] = useState('study-block-card');
   const [planNotice, setPlanNotice] = useState('');
+  const [isAutoPlanning, setIsAutoPlanning] = useState(false);
 
   const syncRemoteData = useCallback(async () => {
     try {
-      const [topicsRes, materialsRes] = await Promise.all([
+      const [topicsRes, materialsRes, schedulesRes] = await Promise.all([
         getTopics().catch(() => []),
         getMaterials().catch(() => []),
+        getStudySchedules().catch(() => null),
       ]);
       setTopics(filterItemsByCurrentUser(topicsRes));
       setMaterials(filterItemsByCurrentUser(materialsRes));
+      if (Array.isArray(schedulesRes)) {
+        setCustomBlocks(schedulesRes.map(normalizeBackendSchedule));
+      }
     } catch {
       setTopics([]);
       setMaterials([]);
@@ -308,10 +349,14 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     Promise.all([
       getTopics().catch(() => []),
       getMaterials().catch(() => []),
-    ]).then(([topicsRes, materialsRes]) => {
+      getStudySchedules().catch(() => null),
+    ]).then(([topicsRes, materialsRes, schedulesRes]) => {
       if (cancelled) return;
       setTopics(filterItemsByCurrentUser(topicsRes));
       setMaterials(filterItemsByCurrentUser(materialsRes));
+      if (Array.isArray(schedulesRes)) {
+        setCustomBlocks(schedulesRes.map(normalizeBackendSchedule));
+      }
     });
 
     const handleFocus = () => {
@@ -576,6 +621,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     const computedDuration = computeDurationFromStartAndEnd(blockTime, blockEndTime);
     const finalDuration = Number(blockDuration) > 0 ? Number(blockDuration) : computedDuration;
 
+    const sources = selectedSources.map((s) => ({ key: s.key, name: s.name, kind: s.kind }));
     const payloadFields = {
       date: blockDate,
       startTime: blockTime,
@@ -585,39 +631,77 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       code: (blockCode || blockActivity.toUpperCase()).trim().toUpperCase(),
       activityType: blockActivity,
       type: blockType,
-      sources: selectedSources.map((s) => ({ key: s.key, name: s.name, kind: s.kind })),
+      sources,
     };
 
     if (editingBlockId) {
-      setCustomBlocks((prev) =>
-        prev.map((item) =>
-          item.id === editingBlockId ? { ...item, ...payloadFields } : item
-        )
-      );
-      setIsModalOpen(false);
-      setEditingBlockId(null);
+      const existing = customBlocks.find((item) => item.id === editingBlockId);
+      const dbId = existing?.scheduleId ?? (typeof editingBlockId === 'number' ? editingBlockId : null);
+
+      try {
+        if (dbId != null) {
+          const updated = await updateStudyScheduleApi(dbId, {
+            ...payloadFields,
+            autoPlanned: Boolean(existing?.autoPlanned),
+            clientId: existing?.clientId || String(editingBlockId),
+            sourcesJson: JSON.stringify(sources),
+          });
+          const normalized = normalizeBackendSchedule(updated);
+          setCustomBlocks((prev) =>
+            prev.map((item) => (item.id === editingBlockId ? normalized : item))
+          );
+        } else {
+          setCustomBlocks((prev) =>
+            prev.map((item) =>
+              item.id === editingBlockId ? { ...item, ...payloadFields } : item
+            )
+          );
+        }
+        setIsModalOpen(false);
+        setEditingBlockId(null);
+      } catch (err) {
+        setPlanNotice(err.message || 'Failed to update study block in database.');
+      }
       return;
     }
 
-    const newBlock = {
-      id: `custom-${Date.now()}`,
-      ...payloadFields,
-    };
+    const clientId = `custom-${Date.now()}`;
+    try {
+      const saved = await createStudySchedule({
+        ...payloadFields,
+        clientId,
+        autoPlanned: false,
+        sourcesJson: JSON.stringify(sources),
+      });
+      const newBlock = normalizeBackendSchedule(saved);
+      setCustomBlocks((prev) => [...prev, newBlock]);
+      setIsModalOpen(false);
+      setPlanNotice('');
 
-    setCustomBlocks((prev) => [...prev, newBlock]);
-    setIsModalOpen(false);
-
-    if (typeof onAddStudyBlock === 'function') {
-      await onAddStudyBlock(newBlock);
+      if (typeof onAddStudyBlock === 'function') {
+        await onAddStudyBlock(newBlock);
+      }
+    } catch (err) {
+      setPlanNotice(err.message || 'Failed to save study block to database.');
     }
   };
 
-  const handleDeleteCustomBlock = (id) => {
-    setCustomBlocks((prev) => prev.filter((item) => item.id !== id));
-    setPlanNotice('');
+  const handleDeleteCustomBlock = async (id) => {
+    const target = customBlocks.find((item) => item.id === id);
+    const dbId = target?.scheduleId ?? (typeof id === 'number' ? id : null);
+    try {
+      if (dbId != null) {
+        await deleteStudyScheduleApi(dbId);
+      }
+      setCustomBlocks((prev) => prev.filter((item) => item.id !== id));
+      setPlanNotice('');
+    } catch (err) {
+      setPlanNotice(err.message || 'Failed to delete study block from database.');
+    }
   };
 
-  const handleAutoPlanWeek = () => {
+  const handleAutoPlanWeek = async () => {
+    if (isAutoPlanning) return;
     const prioMap = readUserJson('examerp_topic_priorities_v1', {});
     const catMap = readUserJson('examerp_topic_categories_v1', {});
     const rawProfiles = readUserJson('examerp_exam_profiles_v1', []);
@@ -639,52 +723,52 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
 
     const pool = materials.length > 0
       ? materials.map((m, idx) => {
-          const id = m.materialId ?? m.id ?? idx;
-          const conf = getItemConfidence('material', id, null) ?? 0;
-          const savedPrio = prioMap?.[id] ?? prioMap?.[String(id)];
-          const priority =
-            savedPrio === 'High' || savedPrio === 'Medium' || savedPrio === 'Low'
-              ? savedPrio
-              : conf < 50
+        const id = m.materialId ?? m.id ?? idx;
+        const conf = getItemConfidence('material', id, null) ?? 0;
+        const savedPrio = prioMap?.[id] ?? prioMap?.[String(id)];
+        const priority =
+          savedPrio === 'High' || savedPrio === 'Medium' || savedPrio === 'Low'
+            ? savedPrio
+            : conf < 50
               ? 'High'
               : conf < 85
-              ? 'Medium'
-              : 'Low';
-          const savedCat = catMap?.[id] ?? catMap?.[String(id)];
-          const code = String(
-            savedCat ||
-              (m.courseCode && String(m.courseCode).toUpperCase() !== 'FILE'
-                ? m.courseCode
-                : 'STUDY')
-          )
-            .trim()
-            .toUpperCase();
-          const matchedExam = activeExamByCode.get(code) || null;
-          return {
-            key: `material:${id}`,
-            kind: 'material',
-            title: (m.fileName || m.title || `Topic ${idx + 1}`).replace(/\.[^/.]+$/, ''),
-            code,
-            priority,
-            confidence: conf,
-            examDate: matchedExam?.examDate || null,
-            examStartTime: matchedExam?.startTime || '09:00',
-          };
-        })
+                ? 'Medium'
+                : 'Low';
+        const savedCat = catMap?.[id] ?? catMap?.[String(id)];
+        const code = String(
+          savedCat ||
+          (m.courseCode && String(m.courseCode).toUpperCase() !== 'FILE'
+            ? m.courseCode
+            : 'STUDY')
+        )
+          .trim()
+          .toUpperCase();
+        const matchedExam = activeExamByCode.get(code) || null;
+        return {
+          key: `material:${id}`,
+          kind: 'material',
+          title: (m.fileName || m.title || `Topic ${idx + 1}`).replace(/\.[^/.]+$/, ''),
+          code,
+          priority,
+          confidence: conf,
+          examDate: matchedExam?.examDate || null,
+          examStartTime: matchedExam?.startTime || '09:00',
+        };
+      })
       : topics.map((t, idx) => {
-          const code = String(t.courseCode || 'TOPIC').trim().toUpperCase();
-          const matchedExam = activeExamByCode.get(code) || null;
-          return {
-            key: `topic:${t.topicId ?? t.id ?? idx}`,
-            kind: 'topic',
-            title: t.topicName || t.title || t.name || `Topic ${idx + 1}`,
-            code,
-            priority: 'High',
-            confidence: 0,
-            examDate: matchedExam?.examDate || null,
-            examStartTime: matchedExam?.startTime || '09:00',
-          };
-        });
+        const code = String(t.courseCode || 'TOPIC').trim().toUpperCase();
+        const matchedExam = activeExamByCode.get(code) || null;
+        return {
+          key: `topic:${t.topicId ?? t.id ?? idx}`,
+          kind: 'topic',
+          title: t.topicName || t.title || t.name || `Topic ${idx + 1}`,
+          code,
+          priority: 'High',
+          confidence: 0,
+          examDate: matchedExam?.examDate || null,
+          examStartTime: matchedExam?.startTime || '09:00',
+        };
+      });
 
     if (pool.length === 0) {
       setPlanNotice('Add materials or topics first so Auto-plan can schedule your week.');
@@ -715,6 +799,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     const allSlotTimes = ['09:00', '14:00', '16:30', '18:30', '20:00'];
 
     const nextBlocks = [...customBlocks];
+    const generatedPayloads = [];
     let addedCount = 0;
     let dayCursor = 0;
 
@@ -768,9 +853,9 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         if (!chosenStart) continue;
 
         const chosenEnd = computeEndTimeFromStartAndDuration(chosenStart, 60);
-
-        nextBlocks.push({
-          id: `auto-${Date.now()}-${addedCount}`,
+        const sources = [{ key: item.key, name: item.title, kind: item.kind }];
+        const newItem = {
+          clientId: `auto-${Date.now()}-${addedCount}`,
           date: day.isoDate,
           startTime: chosenStart,
           endTime: chosenEnd,
@@ -779,8 +864,13 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           code: item.code,
           activityType: item.confidence < 50 ? 'quiz' : 'review',
           type: item.priority === 'High' ? 'high-priority-card' : 'study-block-card',
-          sources: [{ key: item.key, name: item.title, kind: item.kind }],
-        });
+          autoPlanned: true,
+          sourcesJson: JSON.stringify(sources),
+          sources,
+        };
+
+        nextBlocks.push(newItem);
+        generatedPayloads.push(newItem);
         addedCount += 1;
         if (!item.examDate) {
           dayCursor = (dayCursor + 1) % targetDays.length;
@@ -794,32 +884,61 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       return;
     }
 
-    setCustomBlocks(nextBlocks);
-    setPlanNotice(`Scheduled ${addedCount} priority study ${addedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`);
+    setIsAutoPlanning(true);
+    try {
+      const savedList = await createStudySchedulesBatch(generatedPayloads);
+      const normalizedSaved = savedList.map(normalizeBackendSchedule);
+      setCustomBlocks((prev) => [...prev, ...normalizedSaved]);
+      setPlanNotice(`Scheduled ${addedCount} priority study ${addedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`);
+    } catch (err) {
+      setPlanNotice(err.message || 'Failed to save auto-planned blocks to database.');
+    } finally {
+      setIsAutoPlanning(false);
+    }
   };
 
   const autoCountInWeek = useMemo(() => {
     const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
     return customBlocks.filter(
-      (ev) => weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-')
+      (ev) => weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)
     ).length;
   }, [weekDays, customBlocks]);
 
-  const handleClearAutoPlanWeek = () => {
+  const handleClearAutoPlanWeek = async () => {
+    if (isAutoPlanning) return;
     const weekIsoSet = new Set(weekDays.map((d) => d.isoDate));
-    const removedCount = customBlocks.filter(
-      (ev) => weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-')
-    ).length;
-    if (removedCount === 0) return;
+    const toRemove = customBlocks.filter(
+      (ev) => weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)
+    );
+    if (toRemove.length === 0) return;
 
-    setCustomBlocks((prev) =>
-      prev.filter(
-        (ev) => !(weekIsoSet.has(ev?.date) && String(ev?.id || '').startsWith('auto-'))
-      )
-    );
-    setPlanNotice(
-      `Cleared ${removedCount} auto-planned study ${removedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`
-    );
+    const weekStartIso = weekDays[0]?.isoDate;
+    const weekEndIso = weekDays[weekDays.length - 1]?.isoDate;
+    const userId = getStoredUserId();
+
+    setIsAutoPlanning(true);
+    try {
+      if (userId) {
+        await clearAutoPlannedSchedulesApi(userId, weekStartIso, weekEndIso);
+      } else {
+        await Promise.all(
+          toRemove
+            .filter((ev) => ev?.scheduleId != null)
+            .map((ev) => deleteStudyScheduleApi(ev.scheduleId))
+        );
+      }
+
+      setCustomBlocks((prev) =>
+        prev.filter((ev) => !(weekIsoSet.has(ev?.date) && isAutoPlannedBlock(ev)))
+      );
+      setPlanNotice(
+        `Cleared ${toRemove.length} auto-planned study ${toRemove.length === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`
+      );
+    } catch (err) {
+      setPlanNotice(err.message || 'Failed to clear auto-planned blocks from database.');
+    } finally {
+      setIsAutoPlanning(false);
+    }
   };
 
   const darkActive = Boolean(isDarkMode);
@@ -1686,14 +1805,16 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
               className="auto-plan-btn"
               type="button"
               onClick={handleAutoPlanWeek}
+              disabled={isAutoPlanning}
             >
-              ✦ Auto-plan week
+              {isAutoPlanning ? 'Planning...' : '✦ Auto-plan week'}
             </button>
             {autoCountInWeek > 0 && (
               <button
                 className="clear-auto-plan-btn"
                 type="button"
                 onClick={handleClearAutoPlanWeek}
+                disabled={isAutoPlanning}
               >
                 Clear auto-plan ({autoCountInWeek})
               </button>

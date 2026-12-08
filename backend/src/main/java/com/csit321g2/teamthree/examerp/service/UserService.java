@@ -16,10 +16,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.csit321g2.teamthree.examerp.model.ExamProfile;
+import com.csit321g2.teamthree.examerp.model.StudySchedule;
 import com.csit321g2.teamthree.examerp.model.Topic;
 import com.csit321g2.teamthree.examerp.model.User;
 import com.csit321g2.teamthree.examerp.repository.ExamProfileRepository;
 import com.csit321g2.teamthree.examerp.repository.StudyMaterialRepository;
+import com.csit321g2.teamthree.examerp.repository.StudyScheduleRepository;
 import com.csit321g2.teamthree.examerp.repository.TopicRepository;
 import com.csit321g2.teamthree.examerp.repository.UserRepository;
 
@@ -32,6 +34,7 @@ public class UserService {
     private final UserRepository userRepository;
     private final ExamProfileRepository examProfileRepository;
     private final StudyMaterialRepository studyMaterialRepository;
+    private final StudyScheduleRepository studyScheduleRepository;
     private final TopicRepository topicRepository;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
 
@@ -42,11 +45,13 @@ public class UserService {
             UserRepository userRepository,
             ExamProfileRepository examProfileRepository,
             StudyMaterialRepository studyMaterialRepository,
+            StudyScheduleRepository studyScheduleRepository,
             TopicRepository topicRepository,
             ObjectProvider<JavaMailSender> mailSenderProvider) {
         this.userRepository = userRepository;
         this.examProfileRepository = examProfileRepository;
         this.studyMaterialRepository = studyMaterialRepository;
+        this.studyScheduleRepository = studyScheduleRepository;
         this.topicRepository = topicRepository;
         this.mailSenderProvider = mailSenderProvider;
     }
@@ -259,6 +264,11 @@ public class UserService {
         var userMaterials = studyMaterialRepository.findByUserId(id);
         if (!userMaterials.isEmpty()) {
             studyMaterialRepository.deleteAll(userMaterials);
+        }
+
+        List<StudySchedule> userSchedules = studyScheduleRepository.findByUserId(id);
+        if (!userSchedules.isEmpty()) {
+            studyScheduleRepository.deleteAll(userSchedules);
         }
 
         userRepository.deleteById(id);
