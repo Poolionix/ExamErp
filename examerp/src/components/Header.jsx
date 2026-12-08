@@ -152,6 +152,11 @@ export default function Header({
   };
 
   const { initials } = getUserProfile();
+  const formattedHeaderDate = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
 
   return (
     <header className="header-container">
@@ -169,7 +174,10 @@ export default function Header({
             <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
         </button>
-        <span className="course-tag">Welcome to ExamErp</span>
+        <div>
+          <div className="header-welcome-title">Welcome to ExamErp</div>
+          <div className="header-welcome-sub">{formattedHeaderDate} &bull; Student workspace</div>
+        </div>
       </div>
 
       <div className="header-right">

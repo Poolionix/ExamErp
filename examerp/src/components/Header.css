@@ -2,7 +2,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 1rem 2.5rem;
+  padding: 0.9rem 2rem;
   background-color: var(--bg-card, #131826);
   border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
   color: var(--text-main, #f8fafc);
@@ -33,13 +33,25 @@
   padding: 0;
 }
 
-.course-tag {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-muted, #94a3b8);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.header-welcome-title {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.header-welcome-sub {
+  font-size: 0.78rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.app-container.dark .header-welcome-title {
+  color: #f8fafc;
+}
+
+.app-container.dark .header-welcome-sub {
+  color: #94a3b8;
 }
 
 .header-right {
