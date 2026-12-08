@@ -1118,6 +1118,8 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       const savedList = await createStudySchedulesBatch(generatedPayloads);
       const normalizedSaved = savedList.map(normalizeBackendSchedule);
       setCustomBlocks((prev) => [...prev, ...normalizedSaved]);
+      await syncRemoteData();
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
       setPlanNotice(`Scheduled ${addedCount} priority study ${addedCount === 1 ? 'block' : 'blocks'} for ${formatWeekRange(weekStartDate)}.`);
     } catch (err) {
       setPlanNotice(err.message || 'Failed to save auto-planned blocks to database.');
