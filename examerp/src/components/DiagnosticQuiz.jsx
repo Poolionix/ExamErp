@@ -290,7 +290,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
       const parsed = normalizeGeneratedQuestions(response);
 
       if (parsed.length > 0) {
-        if (response?.source === 'fallback') {
+        if (response?.source === 'LOCAL_FALLBACK' || response?.source === 'fallback') {
           setQuizError('AI quiz service was temporarily unavailable — showing local fallback questions instead.');
         }
         activateQuizSession(parsed);

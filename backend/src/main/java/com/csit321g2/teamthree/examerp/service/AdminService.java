@@ -380,8 +380,9 @@ public class AdminService {
             item.put("id", log.getId());
             item.put("fileName", log.getFileName());
             item.put("materialId", log.getMaterialId());
-            item.put("source", "gemini".equalsIgnoreCase(log.getSource()) ? "Gemini AI" : "Local fallback");
-            item.put("sourceKey", log.getSource());
+            boolean isGemini = "gemini".equalsIgnoreCase(log.getSource());
+            item.put("source", isGemini ? "Gemini AI" : "Local fallback");
+            item.put("sourceKey", isGemini ? "GEMINI" : "LOCAL_FALLBACK");
             item.put("difficulty", log.getDifficulty() == null ? "Medium" : log.getDifficulty());
             item.put("questionCount", log.getQuestionCount());
             item.put("groundedCount", log.getGroundedCount());

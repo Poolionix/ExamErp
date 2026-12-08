@@ -67,14 +67,24 @@ public class QuizController {
                 return ResponseEntity.badRequest().body(Map.of("message", "Please upload a file."));
             }
 
+            String fileName = file.getOriginalFilename();
+            boolean isPdf = isPdfFile(fileName, file.getContentType());
             String text = extractorService.extractText(file);
-            if (text == null || text.isBlank()) {
+
+            if ((text == null || text.isBlank()) && !isPdf) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("message", "No readable text found in the uploaded file."));
             }
 
+            byte[] pdfBytes = null;
+            if (isPdf && (text == null || text.trim().length() < 40)) {
+                pdfBytes = file.getBytes();
+                log.info("PDF '{}' has {} extracted chars; attaching PDF inline_data for Gemini.",
+                        fileName, text == null ? 0 : text.trim().length());
+            }
+
             return ResponseEntity.ok(
-                    buildQuizResponse(file.getOriginalFilename(), null, text, clampQuestionCount(numQuestions), difficulty));
+                    buildQuizResponse(fileName, null, text, pdfBytes, clampQuestionCount(numQuestions), difficulty));
         } catch (IOException | TikaException | IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Quiz generation failed: " + e.getMessage()));
@@ -100,11 +110,18 @@ public class QuizController {
             }
 
             return ResponseEntity.ok(
-                    buildQuizResponse(material.getFileName(), material.getMaterialId(), text, clampQuestionCount(numQuestions), difficulty));
+                    buildQuizResponse(material.getFileName(), material.getMaterialId(), text, null, clampQuestionCount(numQuestions), difficulty));
         } catch (DataAccessException | IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Quiz generation failed: " + e.getMessage()));
         }
+    }
+
+    private boolean isPdfFile(String fileName, String contentType) {
+        if (contentType != null && contentType.toLowerCase().contains("application/pdf")) {
+            return true;
+        }
+        return fileName != null && fileName.trim().toLowerCase().endsWith(".pdf");
     }
 
     private int clampQuestionCount(int numQuestions) {
@@ -115,22 +132,33 @@ public class QuizController {
             String fileName,
             Long materialId,
             String text,
+            byte[] pdfBytes,
             int safeCount,
             String difficulty) {
         ArrayNode validQuestions;
         boolean usedFallback;
+        String fallbackReason = null;
 
         try {
-            QuizGenerationResult result = quizGeneratorService.generateQuizResult(text, safeCount, difficulty);
+            QuizGenerationResult result = pdfBytes != null
+                    ? quizGeneratorService.generateQuizResultFromPdf(pdfBytes, text, safeCount, difficulty)
+                    : quizGeneratorService.generateQuizResult(text, safeCount, difficulty);
             validQuestions = extractValidQuestions(result.quizJson(), safeCount);
             usedFallback = result.fallback();
+            fallbackReason = result.fallbackReason();
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            log.warn("Quiz service generation failed, falling back to local questions: {}", ex.getMessage());
+            fallbackReason = ex.getMessage();
+            log.warn("Quiz service generation failed ({}), falling back to {}", fallbackReason, QuizGeneratorService.SOURCE_LOCAL_FALLBACK);
             validQuestions = objectMapper.createArrayNode();
             usedFallback = true;
         }
 
         if (validQuestions.isEmpty()) {
+            if (fallbackReason == null || fallbackReason.isBlank()) {
+                fallbackReason = "NO_VALID_QUESTIONS_AFTER_NORMALIZATION";
+            }
+            log.warn("No valid questions extracted for '{}'; generating {} [reason={}]",
+                    fileName, QuizGeneratorService.SOURCE_LOCAL_FALLBACK, fallbackReason);
             JsonNode fallbackJson = quizGeneratorService.generateLocalFallbackQuiz(text, safeCount);
             validQuestions = extractValidQuestions(fallbackJson, safeCount);
             usedFallback = true;
@@ -148,7 +176,7 @@ public class QuizController {
             }
         }
 
-        String source = usedFallback ? "fallback" : "gemini";
+        String source = usedFallback ? QuizGeneratorService.SOURCE_LOCAL_FALLBACK : QuizGeneratorService.SOURCE_GEMINI;
         saveGenerationLog(fileName, materialId, source, difficulty, validQuestions);
 
         ObjectNode quizNode = objectMapper.createObjectNode();
@@ -159,6 +187,9 @@ public class QuizController {
         responseBody.put("fileName", fileName);
         responseBody.put("difficulty", difficulty);
         responseBody.put("source", source);
+        if (usedFallback && fallbackReason != null && !fallbackReason.isBlank()) {
+            responseBody.put("fallbackReason", fallbackReason);
+        }
         responseBody.put("quiz", quizMap);
         return responseBody;
     }
@@ -180,7 +211,7 @@ public class QuizController {
                     }
                 }
             }
-            if (groundedCount == 0 && totalQuestions > 0 && "gemini".equals(source)) {
+            if (groundedCount == 0 && totalQuestions > 0 && QuizGeneratorService.SOURCE_GEMINI.equalsIgnoreCase(source)) {
                 groundedCount = totalQuestions;
             }
             QuizGenerationLog entry = new QuizGenerationLog();

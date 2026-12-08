@@ -1332,7 +1332,7 @@ export default function AdminWorkspace({
                                 <tr key={log.id}>
                                   <td><strong>{log.fileName}</strong></td>
                                   <td>
-                                    <span className={`admin-status-tag ${log.sourceKey === 'gemini' ? 'approved' : 'flagged'}`}>
+                                    <span className={`admin-status-tag ${log.sourceKey === 'GEMINI' || log.sourceKey === 'gemini' ? 'approved' : 'flagged'}`}>
                                       {log.source}
                                     </span>
                                   </td>
