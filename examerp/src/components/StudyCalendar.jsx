@@ -590,24 +590,45 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     setIsModalOpen(true);
   };
 
-  const resolveModalLinkedTopic = () => {
+  const resolveModalLinkedTopics = () => {
+    const matchedList = [];
+    const seen = new Set();
+    const pushUnique = (topicObj, fallbackName) => {
+      const tid = topicObj?.topicId ?? topicObj?.id ?? null;
+      const name = String(topicObj?.topicName || fallbackName || '').trim();
+      if (!name) return;
+      const key = tid != null ? `id:${tid}` : `name:${name.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      matchedList.push({
+        topicId: tid,
+        topicName: name,
+        completed: Boolean(topicObj?.completed),
+      });
+    };
+
     for (const s of selectedSources) {
       if (s.kind === 'topic') {
         const idNum = Number(String(s.key).replace('topic:', ''));
         const matched = topics.find((t) => Number(t.topicId ?? t.id) === idNum);
-        if (matched) return matched;
+        pushUnique(matched, s.name);
       }
       if (s.kind === 'material') {
         const matId = Number(String(s.key).replace('material:', ''));
         const mat = materials.find((m) => Number(m.materialId ?? m.id) === matId);
-        if (mat?.topicId != null) {
-          const matched = topics.find((t) => Number(t.topicId ?? t.id) === Number(mat.topicId));
-          if (matched) return matched;
-        }
+        const matched = mat?.topicId != null
+          ? topics.find((t) => Number(t.topicId ?? t.id) === Number(mat.topicId))
+          : null;
+        pushUnique(matched, mat?.fileName ? mat.fileName.replace(/\.[^/.]+$/, '') : s.name);
       }
     }
-    const cleanBlockTitle = String(blockTitle || '').trim().toLowerCase();
-    return topics.find((t) => String(t.topicName || '').trim().toLowerCase() === cleanBlockTitle) || null;
+
+    if (matchedList.length === 0) {
+      const cleanBlockTitle = String(blockTitle || '').trim().toLowerCase();
+      const matched = topics.find((t) => String(t.topicName || '').trim().toLowerCase() === cleanBlockTitle) || null;
+      pushUnique(matched, blockTitle || 'this topic');
+    }
+    return matchedList;
   };
 
   const resolveModalLinkedMaterial = () => {
@@ -711,17 +732,20 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       }
     }
 
-    const matched = resolveModalLinkedTopic();
-    const label = matched?.topicName || blockTitle || 'this topic';
-    if (matched?.completed) {
-      setPlanNotice(`Session completed! "${label}" is already marked as Completed.`);
+    const linkedTopics = resolveModalLinkedTopics();
+    const pendingTopics = linkedTopics.filter((t) => !t.completed);
+    if (pendingTopics.length === 0) {
+      const namesLabel = linkedTopics.map((t) => t.topicName).join(', ') || blockTitle || 'this topic';
+      setPlanNotice(`Session completed! "${namesLabel}" is already marked as Completed.`);
+      syncRemoteData();
+      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
       setIsModalOpen(false);
       setEditingBlockId(null);
       return;
     }
     setSessionPromptTopic({
-      topicId: matched?.topicId ?? matched?.id ?? null,
-      topicName: label,
+      topics: pendingTopics,
+      topicName: pendingTopics.map((t) => t.topicName).join(', '),
     });
   };
 
@@ -729,19 +753,27 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     if (!sessionPromptTopic || markingSessionTopic) return;
     setMarkingSessionTopic(true);
     try {
-      let tid = sessionPromptTopic.topicId;
-      if (!tid) {
-        const created = await createTopic({
-          topicName: sessionPromptTopic.topicName,
-          description: blockCode ? `${blockCode} study topic` : 'Study topic',
-          completed: true,
-        });
-        tid = created?.topicId ?? created?.id ?? null;
+      const targetTopics = Array.isArray(sessionPromptTopic.topics) && sessionPromptTopic.topics.length > 0
+        ? sessionPromptTopic.topics
+        : [{ topicId: sessionPromptTopic.topicId, topicName: sessionPromptTopic.topicName }];
+
+      for (const item of targetTopics) {
+        let tid = item.topicId;
+        if (!tid) {
+          const created = await createTopic({
+            topicName: item.topicName,
+            description: blockCode ? `${blockCode} study topic` : 'Study topic',
+            completed: false,
+          });
+          tid = created?.topicId ?? created?.id ?? null;
+        }
+        if (tid) {
+          await updateTopicCompletion(tid, true);
+        }
       }
-      if (tid) {
-        await updateTopicCompletion(tid, true);
-      }
+
       setPlanNotice(`Marked "${sessionPromptTopic.topicName}" as Completed.`);
+      syncRemoteData();
       window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
       setSessionPromptTopic(null);
       setIsModalOpen(false);

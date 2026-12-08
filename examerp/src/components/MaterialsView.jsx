@@ -6,12 +6,12 @@ import {
   getMaterials,
   getTopics,
   createTopic,
+  getStudySchedules,
   deleteMaterialApi,
   getExamProfiles,
   uploadMaterialFile,
   fetchMaterialPreview,
   getMaterialViewUrl,
-  updateTopicCompletion,
 } from '../services/api';
 import {
   getItemConfidence,
@@ -359,8 +359,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     contentType: '',
     textContent: '',
   });
-  const [togglingTopicId, setTogglingTopicId] = useState(null);
-  const [completionNotice, setCompletionNotice] = useState({ type: '', message: '' });
   const pendingCategoryRef = useRef('');
   const previewBlobUrlRef = useRef('');
   const pendingPriorityRef = useRef('Medium');
@@ -389,19 +387,41 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
     [priorityMap]
   );
 
+  const isItemScheduledInCalendar = useCallback((item, schedules = []) => {
+    if (!Array.isArray(schedules) || schedules.length === 0) return false;
+    const matId = Number(item?.materialId ?? item?.id);
+    const tid = Number(item?.topicId);
+    const cleanName = String(item?.fileName || item?.name || item?.title || '')
+      .replace(/\.[^/.]+$/, '')
+      .trim()
+      .toLowerCase();
+
+    return schedules.some((s) => {
+      if (tid > 0 && Number(s?.topicId) === tid) return true;
+      if (matId > 0 && Number(s?.materialId) === matId) return true;
+      const src = String(s?.sourcesJson || '');
+      if (tid > 0 && src.includes(`"topic:${tid}"`)) return true;
+      if (matId > 0 && src.includes(`"material:${matId}"`)) return true;
+      const schedTitle = String(s?.title || '').trim().toLowerCase();
+      return Boolean(cleanName && schedTitle && schedTitle.includes(cleanName));
+    });
+  }, []);
+
   const mapMaterialItem = useCallback(
-    (item, fallbackId = Date.now(), topicMap = new Map()) => {
+    (item, fallbackId = Date.now(), topicMap = new Map(), schedules = []) => {
       const id = item.materialId ?? item.id ?? fallbackId;
       const confidence = resolveMaterialConfidence({ ...item, id });
       const code = resolveCategoryCode(id, item.courseCode);
       const priority = resolvePriorityLabel(id, confidence, item.priority);
       const matchedTopic = item.topicId != null ? topicMap.get(Number(item.topicId)) : null;
       const completed = Boolean(item.completed ?? matchedTopic?.completed);
+      const scheduledInCalendar = isItemScheduledInCalendar(item, schedules);
       const rawType = String(item.fileType || '').toLowerCase();
       return {
         id,
         topicId: item.topicId ?? matchedTopic?.topicId ?? null,
         completed,
+        scheduledInCalendar,
         code,
         priority,
         name: item.fileName || item.title || 'Untitled Material',
@@ -414,25 +434,30 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         material: `${(item.fileType || 'file').toUpperCase()} • ${item.fileSize ? Math.round(item.fileSize / 1024) + ' KB' : 'File'
           }`,
         confidence,
-        status: completed ? 'Completed' : (confidence > 0 ? 'Assessed' : 'In progress'),
-        statusClass: completed ? 'status-completed' : 'status-in-progress',
+        status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled in Calendar' : 'In Progress'),
+        statusClass: completed ? 'status-completed' : (scheduledInCalendar ? 'status-scheduled' : 'status-in-progress'),
       };
     },
-    [resolveCategoryCode, resolvePriorityLabel]
+    [resolveCategoryCode, resolvePriorityLabel, isItemScheduledInCalendar]
   );
 
   useEffect(() => {
-    Promise.all([getMaterials(), getTopics().catch(() => [])])
-      .then(([data, topicList]) => {
+    Promise.all([
+      getMaterials(),
+      getTopics().catch(() => []),
+      getStudySchedules().catch(() => []),
+    ])
+      .then(([data, topicList, schedules]) => {
         const list = filterItemsByCurrentUser(Array.isArray(data) ? data : []);
         const topics = filterItemsByCurrentUser(Array.isArray(topicList) ? topicList : []);
+        const schedList = Array.isArray(schedules) ? schedules : [];
         const topicMap = new Map();
         topics.forEach((t) => {
           const tid = Number(t?.topicId ?? t?.id);
           if (tid > 0) topicMap.set(tid, t);
         });
         const formattedMaterials = list.map((item, idx) =>
-          mapMaterialItem(item, `mat-${idx}`, topicMap)
+          mapMaterialItem(item, `mat-${idx}`, topicMap, schedList)
         );
         setMaterials(formattedMaterials);
         setLoading(false);
@@ -445,9 +470,10 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
 
   useEffect(() => {
     const syncTopicState = () => {
-      getTopics()
-        .then((topicList) => {
+      Promise.all([getTopics().catch(() => []), getStudySchedules().catch(() => [])])
+        .then(([topicList, schedules]) => {
           const topics = filterItemsByCurrentUser(Array.isArray(topicList) ? topicList : []);
+          const schedList = Array.isArray(schedules) ? schedules : [];
           const topicMap = new Map();
           topics.forEach((t) => {
             const tid = Number(t?.topicId ?? t?.id);
@@ -456,13 +482,14 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           setMaterials((prev) =>
             prev.map((mat) => {
               const t = mat.topicId != null ? topicMap.get(Number(mat.topicId)) : null;
-              if (!t) return mat;
-              const completed = Boolean(t.completed);
+              const completed = t ? Boolean(t.completed) : Boolean(mat.completed);
+              const scheduledInCalendar = isItemScheduledInCalendar(mat, schedList);
               return {
                 ...mat,
                 completed,
-                status: completed ? 'Completed' : (mat.confidence > 0 ? 'Assessed' : 'In progress'),
-                statusClass: completed ? 'status-completed' : 'status-in-progress',
+                scheduledInCalendar,
+                status: completed ? 'Completed' : (scheduledInCalendar ? 'Scheduled in Calendar' : 'In Progress'),
+                statusClass: completed ? 'status-completed' : (scheduledInCalendar ? 'status-scheduled' : 'status-in-progress'),
               };
             })
           );
@@ -478,17 +505,20 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           return {
             ...mat,
             confidence: updatedConf,
-            status: mat.completed ? 'Completed' : (updatedConf > 0 ? 'Assessed' : 'In progress'),
           };
         })
       );
     });
     window.addEventListener('examerp:topic-completion-updated', syncTopicState);
+    window.addEventListener('examerp:study-blocks-updated', syncTopicState);
+    window.addEventListener('focus', syncTopicState);
     return () => {
       unsubscribe();
       window.removeEventListener('examerp:topic-completion-updated', syncTopicState);
+      window.removeEventListener('examerp:study-blocks-updated', syncTopicState);
+      window.removeEventListener('focus', syncTopicState);
     };
-  }, []);
+  }, [isItemScheduledInCalendar]);
 
   const availableCategories = useMemo(() => {
     const set = new Set();
@@ -606,66 +636,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
 
     if (typeof onDeleteMaterial === 'function') {
       onDeleteMaterial(item.id);
-    }
-  };
-
-  const handleToggleTopicCompleted = async (item) => {
-    if (!item || togglingTopicId) return;
-    const nextCompleted = !item.completed;
-    let topicId = item.topicId;
-
-    setTogglingTopicId(item.id);
-    setCompletionNotice({ type: '', message: '' });
-    try {
-      if (!topicId) {
-        const cleanTitle = String(item.name || 'Study Topic').replace(/\.[^/.]+$/, '').trim();
-        const existingTopics = filterItemsByCurrentUser(await getTopics().catch(() => []));
-        const matchedExisting = existingTopics.find(
-          (t) => String(t?.topicName || '').trim().toLowerCase() === cleanTitle.toLowerCase()
-        );
-        if (matchedExisting) {
-          topicId = matchedExisting.topicId ?? matchedExisting.id ?? null;
-        } else {
-          const created = await createTopic({
-            topicName: cleanTitle,
-            description: item.code ? `${item.code} study topic` : 'Study topic',
-            materialId: item.id,
-            completed: false,
-          });
-          topicId = created?.topicId ?? created?.id ?? null;
-        }
-      }
-
-      if (topicId) {
-        await updateTopicCompletion(topicId, nextCompleted);
-      }
-
-      setMaterials((prev) =>
-        prev.map((m) =>
-          m.id === item.id
-            ? {
-                ...m,
-                topicId: topicId ?? m.topicId,
-                completed: nextCompleted,
-                status: nextCompleted ? 'Completed' : (m.confidence > 0 ? 'Assessed' : 'In progress'),
-                statusClass: nextCompleted ? 'status-completed' : 'status-in-progress',
-              }
-            : m
-        )
-      );
-      window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
-    } catch (err) {
-      setCompletionNotice({
-        type: 'error',
-        message: err?.message || 'Schedule this topic in the Study Calendar first before marking it as completed.',
-      });
-      if (topicId && !item.topicId) {
-        setMaterials((prev) =>
-          prev.map((m) => (m.id === item.id ? { ...m, topicId } : m))
-        );
-      }
-    } finally {
-      setTogglingTopicId(null);
     }
   };
 
@@ -1106,28 +1076,10 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           color: #059669;
           border-color: rgba(16, 185, 129, 0.35);
         }
-        .mat-complete-toggle {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 4px 10px;
-          border-radius: 999px;
-          border: 1px solid #cbd5e1;
-          background: #ffffff;
-          color: #334155;
-          font-size: 0.72rem;
-          font-weight: 700;
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .mat-complete-toggle:hover {
-          border-color: #4f46e5;
-          color: #4f46e5;
-        }
-        .mat-complete-toggle.is-done {
-          background: rgba(16, 185, 129, 0.14);
-          border-color: rgba(16, 185, 129, 0.45);
-          color: #059669;
+        .status-badge.status-scheduled {
+          background-color: rgba(79, 61, 245, 0.1);
+          color: #4f3df5;
+          border-color: rgba(79, 61, 245, 0.25);
         }
         .mat-view-btn {
           padding: 4px 10px;
@@ -1326,33 +1278,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
           </div>
 
           <div className="materials-table-wrapper">
-            {completionNotice.message && (
-              <div
-                style={{
-                  margin: '0 0 1rem',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '10px',
-                  background: 'rgba(239, 68, 68, 0.08)',
-                  border: '1px solid rgba(239, 68, 68, 0.3)',
-                  color: '#dc2626',
-                  fontSize: '0.84rem',
-                  fontWeight: 600,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                }}
-              >
-                <span>{completionNotice.message}</span>
-                <button
-                  type="button"
-                  onClick={() => setCompletionNotice({ type: '', message: '' })}
-                  style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
             <div className="materials-table-head">
               <div className="col-topic">TOPIC NAME</div>
               <div className="col-priority">PRIORITY</div>
@@ -1427,15 +1352,12 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
                       </div>
 
                       <div className="col-status" style={{ gap: '8px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className={`mat-complete-toggle ${item.completed ? 'is-done' : ''}`}
-                          onClick={() => handleToggleTopicCompleted(item)}
-                          disabled={togglingTopicId === item.id}
-                          title={item.completed ? 'Click to mark in progress' : 'Mark topic as completed'}
+                        <span
+                          className={`status-badge ${item.statusClass || 'status-in-progress'}`}
+                          title="Complete a scheduled session in Study Calendar to mark as completed"
                         >
-                          <span>{item.completed ? '✓ Completed' : '○ Mark Completed'}</span>
-                        </button>
+                          {item.completed ? '✓ Completed' : item.status}
+                        </span>
                         <button
                           type="button"
                           className="mat-view-btn"
