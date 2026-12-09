@@ -770,9 +770,11 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
       try {
         const updated = await completeStudyScheduleApi(dbId, nextCompleted);
         const normalized = normalizeBackendSchedule(updated);
-        setCustomBlocks((prev) =>
-          prev.map((item) => (item.id === ev.id ? normalized : item))
-        );
+        setCustomBlocks((prev) => {
+          const next = prev.map((item) => (item.id === ev.id ? normalized : item));
+          writeUserJson(STORAGE_KEY, next);
+          return next;
+        });
       } catch (err) {
         setPlanNotice(err?.message || 'Failed to update study session completion.');
       }

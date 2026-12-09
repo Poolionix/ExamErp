@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getTopics } from '../services/api';
+import { getStudySchedules, getTopics } from '../services/api';
 import { getItemConfidence, subscribeConfidenceUpdates } from '../utils/confidenceStore';
 import { predictExamReadiness } from '../utils/readinessPredictor';
 import {
@@ -244,6 +244,30 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   }, [currentUserId]);
 
   useEffect(() => {
+    let cancelled = false;
+    const loadSchedules = () => {
+      getStudySchedules(currentUserId || undefined)
+        .then((rows) => {
+          if (!cancelled && Array.isArray(rows)) {
+            setStudyBlocks(rows);
+            writeUserJson(STUDY_BLOCKS_STORAGE_KEY, rows);
+          }
+        })
+        .catch(() => {});
+    };
+    loadSchedules();
+    window.addEventListener('examerp:study-blocks-updated', loadSchedules);
+    window.addEventListener('examerp:topic-completion-updated', loadSchedules);
+    window.addEventListener('focus', loadSchedules);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('examerp:study-blocks-updated', loadSchedules);
+      window.removeEventListener('examerp:topic-completion-updated', loadSchedules);
+      window.removeEventListener('focus', loadSchedules);
+    };
+  }, [currentUserId]);
+
+  useEffect(() => {
     const syncClock = () => {
       const currentNow = new Date();
       setNow(currentNow);
@@ -473,7 +497,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
       targetDay.setDate(currentMonday.getDate() + idx);
       const targetIso = toLocalIsoDate(targetDay);
 
-      const matchingBlocks = studyBlocks.filter((b) => b && b.date === targetIso);
+      const matchingBlocks = studyBlocks.filter((b) => b && b.date === targetIso && Boolean(b.completed));
 
       const hoursFromBlocks = matchingBlocks.reduce((sum, b) => {
         if (b.startTime && b.endTime && /^\d{2}:\d{2}$/.test(b.startTime) && /^\d{2}:\d{2}$/.test(b.endTime)) {
