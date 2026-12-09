@@ -1549,18 +1549,19 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
 
         .calendar-card {
           background-color: #ffffff;
-          border: 1px solid #e2e8f0;
+          border: 1.5px solid #cbd5e1;
           border-radius: 16px;
           width: 100% !important;
           max-width: 100% !important;
           box-sizing: border-box;
           overflow: hidden;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
         }
 
         .app-container.dark .calendar-card,
         .calendar-view-wrapper.dark-mode-on .calendar-card {
           background-color: #0b101d !important;
-          border-color: #1e293b !important;
+          border-color: #334155 !important;
         }
 
         .calendar-grid {
@@ -1574,13 +1575,13 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           display: flex;
           flex-direction: column;
           background-color: transparent;
-          border-right: 1px solid #e2e8f0;
+          border-right: 1px solid #cbd5e1;
           min-width: 0;
         }
 
         .app-container.dark .day-column,
         .calendar-view-wrapper.dark-mode-on .day-column {
-          border-right: 1px solid #1a2234 !important;
+          border-right: 1px solid #334155 !important;
         }
 
         .day-column:last-child {
@@ -1596,14 +1597,14 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           text-transform: uppercase;
           background-color: #f8fafc;
           color: #64748b;
-          border-bottom: 1px solid #e2e8f0;
+          border-bottom: 1.5px solid #cbd5e1;
         }
 
         .app-container.dark .day-header,
         .calendar-view-wrapper.dark-mode-on .day-header {
           background-color: #101729 !important;
           color: #94a3b8 !important;
-          border-bottom: 1px solid #1a2234 !important;
+          border-bottom: 1.5px solid #334155 !important;
         }
 
         .day-header.active-day {
@@ -1656,37 +1657,40 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
 
         .high-priority-card {
           background-color: #fff1f2;
+          border-color: rgba(244, 63, 94, 0.35);
           border-left: 3px solid #f43f5e;
         }
 
         .app-container.dark .high-priority-card,
         .calendar-view-wrapper.dark-mode-on .high-priority-card {
           background-color: #2a1322 !important;
-          border-color: rgba(244, 63, 94, 0.22) !important;
+          border-color: rgba(244, 63, 94, 0.38) !important;
           border-left: 3px solid #fb7185 !important;
         }
 
         .study-block-card {
           background-color: #eef2ff;
+          border-color: rgba(99, 102, 241, 0.38);
           border-left: 3px solid #6366f1;
         }
 
         .app-container.dark .study-block-card,
         .calendar-view-wrapper.dark-mode-on .study-block-card {
           background-color: #161b38 !important;
-          border-color: rgba(99, 102, 241, 0.24) !important;
+          border-color: rgba(99, 102, 241, 0.4) !important;
           border-left: 3px solid #818cf8 !important;
         }
 
         .exam-card {
           background-color: #ecfdf5;
+          border-color: rgba(16, 185, 129, 0.38);
           border-left: 3px solid #10b981;
         }
 
         .app-container.dark .exam-card,
         .calendar-view-wrapper.dark-mode-on .exam-card {
           background-color: #0d2723 !important;
-          border-color: rgba(16, 185, 129, 0.24) !important;
+          border-color: rgba(16, 185, 129, 0.4) !important;
           border-left: 3px solid #34d399 !important;
         }
 
