@@ -140,6 +140,11 @@ public class StudyScheduleService {
     }
 
     public StudySchedule completeSchedule(Long scheduleId) {
+        return completeSchedule(scheduleId, Boolean.TRUE);
+    }
+
+    @Transactional
+    public StudySchedule completeSchedule(Long scheduleId, Boolean completedOverride) {
         if (scheduleId == null) {
             return null;
         }
@@ -147,11 +152,38 @@ public class StudyScheduleService {
         if (existing == null) {
             return null;
         }
-        existing.setCompleted(true);
-        if (existing.getCompletedAt() == null) {
-            existing.setCompletedAt(LocalDateTime.now());
+        boolean nextCompleted = completedOverride == null || completedOverride;
+        existing.setCompleted(nextCompleted);
+        existing.setCompletedAt(
+                nextCompleted
+                        ? (existing.getCompletedAt() != null ? existing.getCompletedAt() : LocalDateTime.now())
+                        : null);
+        StudySchedule saved = studyScheduleRepository.save(existing);
+
+        Long uid = saved.getUserId();
+        List<StudyMaterial> materials = uid != null
+                ? studyMaterialRepository.findByUserId(uid)
+                : studyMaterialRepository.findAll();
+        List<Topic> topics = uid != null
+                ? topicRepository.findByUserId(uid)
+                : topicRepository.findAll();
+        applyLinkedMetadata(saved, materials, topics);
+
+        Long linkedTopicId = saved.getTopicId();
+        if (linkedTopicId != null) {
+            topicRepository.findById(linkedTopicId).ifPresent((topic) -> {
+                if (nextCompleted) {
+                    if (!topic.isCompleted()) {
+                        topic.setCompleted(true);
+                        topicRepository.save(topic);
+                    }
+                } else if (topic.isCompleted() && !topicMatchesSchedule(topic, materials, true, saved.getScheduleId())) {
+                    topic.setCompleted(false);
+                    topicRepository.save(topic);
+                }
+            });
         }
-        return enrichSingle(studyScheduleRepository.save(existing));
+        return enrichSingle(saved);
     }
 
     @Transactional
@@ -179,7 +211,7 @@ public class StudyScheduleService {
 
         if (linkedTopicId != null) {
             topicRepository.findById(linkedTopicId).ifPresent((topic) -> {
-                if (topic.isCompleted() && !topicHasAnySession(topic, materials)) {
+                if (topic.isCompleted() && !topicMatchesSchedule(topic, materials, false, null)) {
                     topic.setCompleted(false);
                     topicRepository.save(topic);
                 }
@@ -188,7 +220,14 @@ public class StudyScheduleService {
         return true;
     }
 
-    private boolean topicHasAnySession(Topic topic, List<StudyMaterial> materials) {
+    private boolean topicMatchesSchedule(
+            Topic topic,
+            List<StudyMaterial> materials,
+            boolean completedOnly,
+            Long excludedScheduleId) {
+        if (topic == null || topic.getTopicId() == null) {
+            return false;
+        }
         List<StudySchedule> remaining = topic.getUserId() != null
                 ? studyScheduleRepository.findByUserId(topic.getUserId())
                 : studyScheduleRepository.findAll();
@@ -216,6 +255,12 @@ public class StudyScheduleService {
                 : linkedFileName.replaceFirst("\\.[^/.]+$", "").trim().toLowerCase(Locale.ROOT);
 
         for (StudySchedule schedule : remaining) {
+            if (completedOnly && !schedule.isCompleted()) {
+                continue;
+            }
+            if (excludedScheduleId != null && excludedScheduleId.equals(schedule.getScheduleId())) {
+                continue;
+            }
             String sourcesJson = schedule.getSourcesJson();
             if (sourcesJson != null) {
                 if (sourcesJson.contains(topicKey)) {

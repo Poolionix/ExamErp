@@ -72,8 +72,15 @@ public class StudyScheduleController {
     }
 
     @PatchMapping("/{id}/complete")
-    public ResponseEntity<?> completeStudySchedule(@PathVariable Long id) {
-        StudySchedule updated = studyScheduleService.completeSchedule(id);
+    public ResponseEntity<?> completeStudySchedule(
+            @PathVariable Long id,
+            @RequestParam(required = false) Boolean completed,
+            @RequestBody(required = false) Map<String, Object> body) {
+        Boolean targetCompleted = completed;
+        if (targetCompleted == null && body != null && body.get("completed") instanceof Boolean flag) {
+            targetCompleted = flag;
+        }
+        StudySchedule updated = studyScheduleService.completeSchedule(id, targetCompleted);
         if (updated == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", "Study schedule not found."));

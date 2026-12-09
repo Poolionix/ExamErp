@@ -749,6 +749,40 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
     });
   };
 
+  const handleToggleBlockCompleted = async (ev) => {
+    if (!ev) return;
+    const nextCompleted = !ev.completed;
+    const dbId = ev.scheduleId ?? (typeof ev.id === 'number' ? ev.id : null);
+
+    setCustomBlocks((prev) =>
+      prev.map((item) =>
+        item.id === ev.id
+          ? {
+              ...item,
+              completed: nextCompleted,
+              completedAt: nextCompleted ? new Date().toISOString() : null,
+            }
+          : item
+      )
+    );
+
+    if (dbId != null) {
+      try {
+        const updated = await completeStudyScheduleApi(dbId, nextCompleted);
+        const normalized = normalizeBackendSchedule(updated);
+        setCustomBlocks((prev) =>
+          prev.map((item) => (item.id === ev.id ? normalized : item))
+        );
+      } catch (err) {
+        setPlanNotice(err?.message || 'Failed to update study session completion.');
+      }
+    }
+
+    syncRemoteData();
+    window.dispatchEvent(new CustomEvent('examerp:study-blocks-updated'));
+    window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
+  };
+
   const handleMarkSessionTopicCompleted = async () => {
     if (!sessionPromptTopic || markingSessionTopic) return;
     setMarkingSessionTopic(true);
@@ -1655,6 +1689,76 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
           transform: translateY(-1px);
         }
 
+        .event-card.is-completed {
+          opacity: 0.86;
+          background-color: #f0fdf4 !important;
+          border-color: rgba(16, 185, 129, 0.45) !important;
+          border-left: 3px solid #10b981 !important;
+        }
+
+        .app-container.dark .event-card.is-completed,
+        .calendar-view-wrapper.dark-mode-on .event-card.is-completed {
+          background-color: rgba(6, 78, 59, 0.36) !important;
+          border-color: rgba(52, 211, 153, 0.4) !important;
+          border-left: 3px solid #34d399 !important;
+        }
+
+        .event-card.is-completed .event-title {
+          text-decoration: line-through;
+          opacity: 0.82;
+        }
+
+        .event-complete-btn {
+          margin-top: 4px;
+          width: 100%;
+          padding: 4px 8px;
+          border-radius: 7px;
+          border: 1px solid #cbd5e1;
+          background: rgba(255, 255, 255, 0.78);
+          color: #334155;
+          font-size: 0.7rem;
+          font-weight: 700;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .event-complete-btn:hover {
+          border-color: #10b981;
+          color: #047857;
+          background: #ecfdf5;
+        }
+
+        .event-complete-btn.completed {
+          border-color: rgba(16, 185, 129, 0.45);
+          background: rgba(16, 185, 129, 0.14);
+          color: #047857;
+        }
+
+        .app-container.dark .event-complete-btn,
+        .calendar-view-wrapper.dark-mode-on .event-complete-btn {
+          background: rgba(15, 23, 42, 0.65);
+          border-color: #334155;
+          color: #cbd5e1;
+        }
+
+        .app-container.dark .event-complete-btn:hover,
+        .calendar-view-wrapper.dark-mode-on .event-complete-btn:hover {
+          border-color: #34d399;
+          color: #6ee7b7;
+          background: rgba(6, 78, 59, 0.45);
+        }
+
+        .app-container.dark .event-complete-btn.completed,
+        .calendar-view-wrapper.dark-mode-on .event-complete-btn.completed {
+          border-color: rgba(52, 211, 153, 0.45);
+          background: rgba(16, 185, 129, 0.2);
+          color: #6ee7b7;
+        }
+
         .high-priority-card {
           background-color: #fff1f2;
           border-color: rgba(244, 63, 94, 0.35);
@@ -2184,7 +2288,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
                     <div className="empty-day-text">No tasks</div>
                   ) : (
                     day.events.map((ev) => (
-                      <div key={ev.id} className={`event-card ${ev.cardClass}`}>
+                      <div key={ev.id} className={`event-card ${ev.cardClass} ${ev.completed ? 'is-completed' : ''}`}>
                         <div className="event-top-row">
                           <span className="event-time">{ev.timeLabel}</span>
                           <div className="event-card-actions">
@@ -2221,6 +2325,16 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
                           <span className="event-code">{ev.code}</span>
                           <span className="event-activity-pill">{ev.activityLabel}</span>
                         </div>
+
+                        <button
+                          type="button"
+                          className={`event-complete-btn ${ev.completed ? 'completed' : ''}`}
+                          onClick={() => handleToggleBlockCompleted(ev)}
+                          aria-pressed={Boolean(ev.completed)}
+                          title={ev.completed ? 'Click to mark as incomplete' : 'Mark this study session as completed'}
+                        >
+                          {ev.completed ? '✓ Completed' : '○ Mark completed'}
+                        </button>
                       </div>
                     ))
                   )}

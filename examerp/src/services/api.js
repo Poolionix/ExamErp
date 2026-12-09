@@ -465,13 +465,17 @@ export async function updateStudyScheduleApi(scheduleId, scheduleData) {
   return await response.json();
 }
 
-export async function completeStudyScheduleApi(scheduleId) {
-  const response = await fetch(`${API_BASE_URL}/study-schedules/${encodeURIComponent(scheduleId)}/complete`, {
-    method: 'PATCH',
-  });
+export async function completeStudyScheduleApi(scheduleId, completed = true) {
+  const flag = completed ? 'true' : 'false';
+  const response = await fetch(
+    `${API_BASE_URL}/study-schedules/${encodeURIComponent(scheduleId)}/complete?completed=${flag}`,
+    {
+      method: 'PATCH',
+    }
+  );
 
   if (!response.ok) {
-    throw new Error('Failed to complete study session');
+    throw new Error('Failed to update study session completion');
   }
 
   return await response.json();

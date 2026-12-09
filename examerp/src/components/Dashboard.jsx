@@ -445,9 +445,15 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
         title: b.title || 'Study Session',
         meta: b.code || (b.type === 'high-priority-card' ? 'High Priority' : 'Study Block'),
         tone: b.type === 'high-priority-card' ? 'amber' : 'indigo',
+        completed: Boolean(b.completed),
       }))
       .sort((a, b) => a.start.localeCompare(b.start));
   }, [studyBlocks, todayIso]);
+
+  const upcomingTodayItems = useMemo(
+    () => todayScheduleItems.filter((item) => !item.completed),
+    [todayScheduleItems]
+  );
 
   const weeklyActivity = useMemo(() => {
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -497,11 +503,14 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
   }, [weeklyActivity]);
 
   const nextSessionLabel = useMemo(() => {
+    if (upcomingTodayItems.length > 0) {
+      return `Next session at ${formatTime12h(upcomingTodayItems[0].start)}`;
+    }
     if (todayScheduleItems.length > 0) {
-      return `Next session at ${formatTime12h(todayScheduleItems[0].start)}`;
+      return 'All sessions completed today';
     }
     return 'No sessions scheduled today';
-  }, [todayScheduleItems]);
+  }, [upcomingTodayItems, todayScheduleItems]);
 
   const recommendedTopic = useMemo(() => {
     if (topicRows.length === 0) return null;
@@ -703,7 +712,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
             </span>
           </div>
           <div className="dash-kpi-value">
-            {todayScheduleItems.length} <span>today</span>
+            {upcomingTodayItems.length} <span>today</span>
           </div>
           <div className="dash-kpi-sub">{nextSessionLabel}</div>
         </div>
