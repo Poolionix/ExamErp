@@ -94,15 +94,6 @@ export default function Login({ isDarkMode, onToggleTheme, onLoginSuccess, onSwi
             </div>
           </div>
         </div>
-
-        <div className="auth-footer-students">
-          <div className="auth-avatars-group">
-            <div className="auth-mini-avatar">AM</div>
-            <div className="auth-mini-avatar">JL</div>
-            <div className="auth-mini-avatar">SK</div>
-          </div>
-          <span className="auth-students-text">Join 2,400+ focused students</span>
-        </div>
       </div>
 
       <div className="auth-right-panel">

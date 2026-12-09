@@ -183,15 +183,6 @@ export default function Register({ isDarkMode, onToggleTheme, onRegisterSuccess,
             </div>
           </div>
         </div>
-
-        <div className="auth-footer-students">
-          <div className="auth-avatars-group">
-            <span className="auth-mini-avatar">AM</span>
-            <span className="auth-mini-avatar">JL</span>
-            <span className="auth-mini-avatar">SK</span>
-          </div>
-          <span className="auth-students-text">Join 2,400+ focused students</span>
-        </div>
       </div>
 
       <div className="auth-right-panel">
