@@ -721,7 +721,7 @@ const MATERIALS_VIEW_STYLES = `
         }
 `;
 
-export default function MaterialsView({ onAddMaterial, onDeleteMaterial, setCurrentView }) {
+export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
   const [activeTab, setActiveTab] = useState('All courses');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1310,7 +1310,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial, setCurr
               <div className="col-topic">TOPIC NAME</div>
               <div className="col-priority">PRIORITY</div>
               <div className="col-confidence">PROGRESS</div>
-              <div className="col-status">STATUS</div>
+              <div className="col-status">ACTIONS</div>
             </div>
 
             <div className="materials-table-body">
@@ -1380,31 +1380,6 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial, setCurr
                       </div>
 
                       <div className="col-status" style={{ gap: '8px', flexWrap: 'wrap' }}>
-                        {item.completed ? (
-                          <span
-                            className="status-badge status-completed"
-                            title="Completed via Study Calendar"
-                          >
-                            ✓ Completed
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`status-badge status-clickable ${item.statusClass || 'status-in-progress'}`}
-                            onClick={() => {
-                              if (typeof setCurrentView === 'function') {
-                                setCurrentView('calendar');
-                              }
-                            }}
-                            title={
-                              item.scheduledInCalendar
-                                ? 'Open Study Calendar to complete this scheduled session'
-                                : 'Schedule this topic in Study Calendar'
-                            }
-                          >
-                            {item.status || 'In Progress'}
-                          </button>
-                        )}
                         <button
                           type="button"
                           className="mat-view-btn"
