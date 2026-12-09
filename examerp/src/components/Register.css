@@ -78,6 +78,7 @@
 
 .auth-hero-content {
   max-width: 580px;
+  margin: auto 0;
 }
 
 .auth-badge {
