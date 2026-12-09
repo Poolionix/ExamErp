@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { changePassword } from '../services/api';
 import { getItemConfidence, subscribeConfidenceUpdates } from '../utils/confidenceStore';
+import './MyProfile.css';
 
 export default function MyProfile({ currentUser, exams = [] }) {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -100,38 +101,6 @@ export default function MyProfile({ currentUser, exams = [] }) {
 
   return (
     <div className="profile-page" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-      <style>{`
-        .profile-grid-layout {
-          display: grid;
-          grid-template-columns: minmax(260px, 320px) 1fr;
-          gap: 1.5rem;
-          align-items: start;
-        }
-        .profile-info-grid,
-        .profile-password-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 1.25rem;
-        }
-        .profile-password-grid {
-          gap: 1rem;
-          margin-bottom: 1rem;
-        }
-        @media (max-width: 820px) {
-          .profile-grid-layout {
-            grid-template-columns: 1fr;
-          }
-        }
-        @media (max-width: 600px) {
-          .profile-info-grid,
-          .profile-password-grid {
-            grid-template-columns: 1fr;
-          }
-          .profile-update-btn {
-            width: 100%;
-          }
-        }
-      `}</style>
       <div className="profile-header-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <h1 style={{ margin: 0, fontSize: '1.75rem' }}>My profile</h1>
