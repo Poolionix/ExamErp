@@ -1704,8 +1704,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
         }
 
         .event-card.is-completed .event-title {
-          text-decoration: line-through;
-          opacity: 0.82;
+          opacity: 0.94;
         }
 
         .event-complete-btn {
@@ -2333,7 +2332,7 @@ export default function StudyCalendar({ isDarkMode, onAddStudyBlock }) {
                           aria-pressed={Boolean(ev.completed)}
                           title={ev.completed ? 'Click to mark as incomplete' : 'Mark this study session as completed'}
                         >
-                          {ev.completed ? '✓ Completed' : '○ Mark completed'}
+                          {ev.completed ? '✓ Completed (Undo)' : '○ Mark completed'}
                         </button>
                       </div>
                     ))

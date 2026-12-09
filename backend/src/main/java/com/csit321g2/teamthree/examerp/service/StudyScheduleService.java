@@ -126,9 +126,9 @@ public class StudyScheduleService {
         if (updated.getAutoPlanned() != null) {
             existing.setAutoPlanned(updated.getAutoPlanned());
         }
-        if (updated.isCompleted() && !existing.isCompleted()) {
-            existing.setCompleted(true);
-            existing.setCompletedAt(LocalDateTime.now());
+        if (updated.isCompleted() != existing.isCompleted()) {
+            existing.setCompleted(updated.isCompleted());
+            existing.setCompletedAt(updated.isCompleted() ? LocalDateTime.now() : null);
         }
 
         String resolvedSourcesJson = resolveSourcesJson(updated);
