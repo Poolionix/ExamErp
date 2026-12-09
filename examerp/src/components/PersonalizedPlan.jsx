@@ -28,12 +28,12 @@ function resolveTopicConfidence(item) {
 function resolveTopicPriority(item, confidence, priorityMap) {
   const id = item?.materialId ?? item?.id;
   const saved = priorityMap?.[id] || priorityMap?.[String(id)];
+  if (confidence <= 35) return 'High';
   if (saved === 'High' || saved === 'Medium' || saved === 'Low') return saved;
   if (item?.priority === 'High' || item?.priority === 'Medium' || item?.priority === 'Low') {
     return item.priority;
   }
-  if (confidence < 50) return 'High';
-  if (confidence < 85) return 'Medium';
+  if (confidence < 75) return 'Medium';
   return 'Low';
 }
 
@@ -84,8 +84,8 @@ export default function PersonalizedPlan({ exams = [], setCurrentView }) {
         priority === 'High'
           ? `Build your foundation with focused concept review (${confidence}% confidence), then complete a diagnostic quiz.`
           : priority === 'Medium'
-          ? `Strengthen your progress (${confidence}% confidence) with timed practice and a quick review of key concepts.`
-          : `Maintain mastery (${confidence}% confidence) with a short recap and periodic quiz checks.`;
+            ? `Strengthen your progress (${confidence}% confidence) with timed practice and a quick review of key concepts.`
+            : `Maintain mastery (${confidence}% confidence) with a short recap and periodic quiz checks.`;
 
       return {
         id,
@@ -106,7 +106,9 @@ export default function PersonalizedPlan({ exams = [], setCurrentView }) {
     return [...mapped].sort((a, b) => {
       const pDiff = getPriorityRank(a.priority) - getPriorityRank(b.priority);
       if (pDiff !== 0) return pDiff;
-      return a.confidence - b.confidence;
+      const cDiff = a.confidence - b.confidence;
+      if (cDiff !== 0) return cDiff;
+      return String(a.title).localeCompare(String(b.title));
     });
   }, [exams, priorityMap, categoryMap, planModel]);
 
@@ -169,7 +171,7 @@ export default function PersonalizedPlan({ exams = [], setCurrentView }) {
           border-radius: 8px;
         }
         .pplan-step-pill.high { background-color: rgba(245, 158, 11, 0.15); color: #d97706; }
-        .pplan-step-pill.medium { background-color: #eef2ff; color: #4f46e5; }
+        .pplan-step-pill.medium { background-color: #eef2ff; color: #4f46e5; } 
         .pplan-step-pill.low { background-color: rgba(16, 185, 129, 0.15); color: #059669; }
 
         .pplan-cat-tag {
