@@ -17,6 +17,7 @@ import {
   getStoredUserId,
   migrateLegacyStorageForUser,
   readUserJson,
+  writeUserJson,
 } from './utils/userStorage';
 import {
   EXAM_ENDED_EVENT,
@@ -215,10 +216,22 @@ export default function App() {
         : null;
 
     if (targetId && computedConfidence !== null) {
+      const autoPriority =
+        computedConfidence <= 35 ? 'High' : computedConfidence < 75 ? 'Medium' : 'Low';
+      const existingPrioMap = readUserJson('examerp_topic_priorities_v1', {});
+      const updatedPrioMap = {
+        ...(existingPrioMap && typeof existingPrioMap === 'object' ? existingPrioMap : {}),
+        [String(targetId)]: autoPriority,
+      };
+      writeUserJson('examerp_topic_priorities_v1', updatedPrioMap);
+      window.dispatchEvent(
+        new CustomEvent('examerp:priorities-updated', { detail: updatedPrioMap })
+      );
+
       setExams((prev) =>
         (Array.isArray(prev) ? prev : []).map((ex) =>
           ex.id === targetId || ex.materialId === targetId
-            ? { ...ex, confidence: computedConfidence, status: 'Completed' }
+            ? { ...ex, confidence: computedConfidence, priority: autoPriority, status: 'Completed' }
             : ex
         )
       );

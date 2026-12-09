@@ -880,23 +880,40 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         .catch(() => {});
     };
 
+    const syncPrioritiesFromEvent = () => {
+      const latestMap = readSavedPrioritiesMap();
+      setPriorityMap(latestMap);
+      setMaterials((prev) =>
+        prev.map((mat) => {
+          const nextPrio = latestMap?.[mat.id] ?? latestMap?.[String(mat.id)];
+          return nextPrio ? { ...mat, priority: nextPrio } : mat;
+        })
+      );
+    };
+
     const unsubscribe = subscribeConfidenceUpdates(() => {
       setConfidenceTick((t) => t + 1);
+      const latestMap = readSavedPrioritiesMap();
+      setPriorityMap(latestMap);
       setMaterials((prev) =>
         prev.map((mat) => {
           const updatedConf = resolveMaterialConfidence(mat);
+          const nextPrio = latestMap?.[mat.id] ?? latestMap?.[String(mat.id)] ?? mat.priority;
           return {
             ...mat,
             confidence: updatedConf,
+            priority: nextPrio,
           };
         })
       );
     });
+    window.addEventListener('examerp:priorities-updated', syncPrioritiesFromEvent);
     window.addEventListener('examerp:topic-completion-updated', syncTopicState);
     window.addEventListener('examerp:study-blocks-updated', syncTopicState);
     window.addEventListener('focus', syncTopicState);
     return () => {
       unsubscribe();
+      window.removeEventListener('examerp:priorities-updated', syncPrioritiesFromEvent);
       window.removeEventListener('examerp:topic-completion-updated', syncTopicState);
       window.removeEventListener('examerp:study-blocks-updated', syncTopicState);
       window.removeEventListener('focus', syncTopicState);
