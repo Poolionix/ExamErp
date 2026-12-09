@@ -193,17 +193,19 @@ function getExamConfidence(item) {
 }
 
 function resolveTopicPriority(item, confidence, priorityMap) {
+  if (confidence <= 35) return 'High';
+  if (confidence > 0) {
+    return confidence < 75 ? 'Medium' : 'Low';
+  }
   const id = item?.materialId ?? item?.id;
   const saved = priorityMap?.[id] ?? priorityMap?.[String(id)];
-  if (confidence <= 35) return 'High';
   if (saved === 'High' || saved === 'Medium' || saved === 'Low') {
     return saved;
   }
   if (item?.priority === 'High' || item?.priority === 'Medium' || item?.priority === 'Low') {
     return item.priority;
   }
-  if (confidence < 75) return 'Medium';
-  return 'Low';
+  return 'Medium';
 }
 
 export default function Dashboard({ exams, setCurrentView, currentUser }) {
