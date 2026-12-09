@@ -592,14 +592,14 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
           padding: 16px 20px;
           border-radius: 16px;
           background: linear-gradient(120deg, rgba(79, 70, 229, 0.12), rgba(129, 140, 248, 0.06));
-          border: 1px solid rgba(79, 70, 229, 0.24);
+          border: 1.5px solid rgba(79, 70, 229, 0.35);
           margin-bottom: 20px;
           flex-wrap: wrap;
         }
         .dark .dash-active-strip,
         .app-container.dark .dash-active-strip {
           background: linear-gradient(120deg, rgba(49, 46, 129, 0.34), rgba(17, 24, 39, 0.92));
-          border-color: rgba(129, 140, 248, 0.3);
+          border-color: rgba(129, 140, 248, 0.45);
         }
         .dash-active-strip-left {
           display: flex;
@@ -787,18 +787,19 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
         }
         .dash-kpi-card {
           background: #ffffff;
-          border: 1px solid #e2e8f0;
+          border: 1.5px solid #cbd5e1;
           border-radius: 16px;
           padding: 18px 20px;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
           gap: 10px;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
         }
         .dark .dash-kpi-card,
         .app-container.dark .dash-kpi-card {
           background: #111827;
-          border-color: #1e293b;
+          border-color: #334155;
         }
         .dash-kpi-top {
           display: flex;
@@ -920,15 +921,16 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
         }
         .dash-panel-card {
           background: #ffffff;
-          border: 1px solid #e2e8f0;
+          border: 1.5px solid #cbd5e1;
           border-radius: 16px;
           padding: 20px;
           box-sizing: border-box;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
         }
         .dark .dash-panel-card,
         .app-container.dark .dash-panel-card {
           background: #111827;
-          border-color: #1e293b;
+          border-color: #334155;
         }
         .dash-panel-head {
           display: flex;
@@ -1148,7 +1150,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
 
         .dash-edge-card {
           background: linear-gradient(145deg, rgba(79, 70, 229, 0.09), rgba(129, 140, 248, 0.04));
-          border: 1px solid rgba(79, 70, 229, 0.22);
+          border: 1.5px solid rgba(79, 70, 229, 0.35);
           border-radius: 16px;
           padding: 20px;
           display: flex;
@@ -1158,7 +1160,7 @@ export default function Dashboard({ exams, setCurrentView, currentUser }) {
         .dark .dash-edge-card,
         .app-container.dark .dash-edge-card {
           background: linear-gradient(145deg, rgba(49, 46, 129, 0.28), rgba(17, 24, 39, 0.9));
-          border-color: rgba(129, 140, 248, 0.28);
+          border-color: rgba(129, 140, 248, 0.42);
         }
         .dash-edge-badge-row {
           display: flex;
