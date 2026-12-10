@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
+  completeStudyScheduleApi,
   createTopic,
   generateQuizFromFile,
   generateQuizFromMaterial,
@@ -164,6 +165,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const [timedOut, setTimedOut] = useState(false);
   const [linkedTopic, setLinkedTopic] = useState(null);
   const [isScheduledInCalendar, setIsScheduledInCalendar] = useState(false);
+  const [matchingScheduleIds, setMatchingScheduleIds] = useState([]);
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [markingTopicComplete, setMarkingTopicComplete] = useState(false);
   const [topicMarkedNotice, setTopicMarkedNotice] = useState('');
@@ -329,6 +331,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
     setSelectedTopic(exam);
     setLinkedTopic(null);
     setIsScheduledInCalendar(false);
+    setMatchingScheduleIds([]);
     resetSessionStates();
     setViewState('config');
   };
@@ -442,7 +445,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
         setLinkedTopic(matched);
 
         const resolvedTid = Number(matched?.topicId ?? targetTopicId);
-        const hasSchedule = schedList.some((s) => {
+        const matchedSchedules = schedList.filter((s) => {
           if (resolvedTid > 0 && Number(s?.topicId) === resolvedTid) return true;
           if (targetMatId > 0 && Number(s?.materialId) === targetMatId) return true;
           const src = String(s?.sourcesJson || '');
@@ -450,11 +453,16 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
           if (targetMatId > 0 && src.includes(`"material:${targetMatId}"`)) return true;
           return false;
         });
-        setIsScheduledInCalendar(hasSchedule);
+        const matchedIds = matchedSchedules
+          .map((s) => Number(s?.scheduleId ?? s?.id))
+          .filter((id) => Number.isFinite(id) && id > 0);
+        setMatchingScheduleIds(matchedIds);
+        setIsScheduledInCalendar(matchedSchedules.length > 0);
       })
       .catch(() => {
         if (!cancelled) {
           setLinkedTopic(null);
+          setMatchingScheduleIds([]);
           setIsScheduledInCalendar(false);
         }
       });
@@ -486,7 +494,14 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
         setLinkedTopic(updated);
       }
 
+      if (matchingScheduleIds.length > 0) {
+        await Promise.all(
+          matchingScheduleIds.map((sid) => completeStudyScheduleApi(sid, true).catch(() => null))
+        );
+      }
+
       setTopicMarkedNotice(`Marked "${topicTitle}" as completed.`);
+      window.dispatchEvent(new CustomEvent('examerp:study-blocks-updated'));
       window.dispatchEvent(new CustomEvent('examerp:topic-completion-updated'));
     } catch (err) {
       setPromptDismissed(true);
