@@ -156,7 +156,7 @@ public class QuizController {
             String difficulty) {
         ArrayNode validQuestions;
         boolean usedFallback;
-        String fallbackReason = null;
+        String fallbackReason;
 
         try {
             QuizGenerationResult result = pdfBytes != null
