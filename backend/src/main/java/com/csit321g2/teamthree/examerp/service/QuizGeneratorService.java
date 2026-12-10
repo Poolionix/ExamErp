@@ -12,13 +12,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletionService;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -71,8 +64,9 @@ public class QuizGeneratorService {
     private static final List<String> DEFAULT_FREE_MODELS = List.of(
             "gemini-3.5-flash-lite",
             "gemini-flash-lite-latest",
-            "gemini-flash-latest",
-            "gemini-3.1-flash-lite-preview"
+            "gemini-3.5-flash",
+            "gemini-3.6-flash",
+            "gemini-3-flash-preview"
     );
 
     private static final Set<String> STOP_WORDS = Set.of(
@@ -103,8 +97,8 @@ public class QuizGeneratorService {
 
     public QuizGeneratorService() {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(4));
-        requestFactory.setReadTimeout(Duration.ofSeconds(14));
+        requestFactory.setConnectTimeout(Duration.ofSeconds(6));
+        requestFactory.setReadTimeout(Duration.ofSeconds(35));
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .build();
@@ -191,8 +185,16 @@ public class QuizGeneratorService {
                         pass == 0 ? "retrying once..." : "exhausted retries.");
             } catch (RestClientException | IllegalStateException ex) {
                 lastFailureReason = ex.getMessage();
-                log.warn("Gemini API unavailable during quiz generation ({})", lastFailureReason);
-                break;
+                log.warn("Gemini attempt {} unavailable ({}); {}", pass + 1, lastFailureReason,
+                        pass == 0 ? "retrying after short backoff..." : "exhausted retries.");
+                if (pass == 0) {
+                    try {
+                        Thread.sleep(1200L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
             }
         }
 
@@ -333,7 +335,7 @@ public class QuizGeneratorService {
             parts.add(Map.of("text", promptHeader + "\nMaterial:\n\"\"\"" + extractedText + "\"\"\""));
         }
 
-        int maxOutputTokens = Math.max(2048, safeCount * 360);
+        int maxOutputTokens = Math.max(2560, safeCount * 420);
         Map<String, Object> requestBody = Map.of(
                 "contents", List.of(Map.of("parts", parts)),
                 "generationConfig", Map.of(
@@ -346,46 +348,15 @@ public class QuizGeneratorService {
 
         List<String> candidateModels = buildCandidateModels();
         RuntimeException lastException = null;
-        long timeoutSeconds = pdfBytes != null ? 22L : 15L;
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 
-        try (ExecutorService executor = Executors.newFixedThreadPool(candidateModels.size())) {
-            CompletionService<JsonNode> completionService = new ExecutorCompletionService<>(executor);
-            List<Future<JsonNode>> futures = new ArrayList<>(candidateModels.size());
-
-            for (String targetModel : candidateModels) {
-                futures.add(completionService.submit(() -> invokeSingleModel(targetModel, requestBody)));
-            }
-
+        for (String targetModel : candidateModels) {
             try {
-                int remainingTasks = futures.size();
-                while (remainingTasks-- > 0) {
-                    long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
-                    Future<JsonNode> completed = completionService.poll(remainingMs, TimeUnit.MILLISECONDS);
-                    if (completed == null) {
-                        lastException = new IllegalStateException("TIMEOUT: Gemini API exceeded " + timeoutSeconds + "s");
-                        break;
-                    }
-                    try {
-                        JsonNode result = completed.get();
-                        if (result != null) {
-                            return result;
-                        }
-                    } catch (ExecutionException ex) {
-                        Throwable cause = ex.getCause();
-                        lastException = cause instanceof RuntimeException
-                                ? (RuntimeException) cause
-                                : new IllegalStateException(cause != null ? cause.getMessage() : "Gemini request failed", cause);
-                    }
+                JsonNode result = invokeSingleModel(targetModel, requestBody);
+                if (result != null) {
+                    return result;
                 }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("INTERRUPTED: waited for Gemini quiz response", ex);
-            } finally {
-                for (Future<JsonNode> future : futures) {
-                    future.cancel(true);
-                }
-                executor.shutdownNow();
+            } catch (RuntimeException ex) {
+                lastException = ex;
             }
         }
 
