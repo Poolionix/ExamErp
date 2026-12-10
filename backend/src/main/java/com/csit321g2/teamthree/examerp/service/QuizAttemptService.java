@@ -234,7 +234,7 @@ public class QuizAttemptService {
         }
         try {
             String trimmed = String.valueOf(val).trim();
-            return trimmed.isEmpty() ? null : Long.parseLong(trimmed);
+            return trimmed.isEmpty() ? null : Long.valueOf(trimmed);
         } catch (NumberFormatException ex) {
             return null;
         }
