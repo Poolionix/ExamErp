@@ -1166,6 +1166,7 @@ export default function MaterialsView({ onAddMaterial, onDeleteMaterial }) {
         blobUrl={previewState.blobUrl}
         contentType={previewState.contentType}
         textContent={previewState.textContent}
+        extractedText={previewMaterial?.extractedText}
         onClose={handleClosePreview}
       />
     </div>

@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { parseDocxArrayBuffer, parsePptxArrayBuffer } from '../utils/officePreview';
 
 function parseStructuredBlocks(rawText = '') {
   const lines = String(rawText || '')
@@ -60,26 +61,107 @@ export default function MaterialPreviewModal({
   blobUrl,
   contentType,
   textContent,
+  extractedText,
   onClose,
 }) {
   const normalizedType = String(contentType || '').toLowerCase();
   const ext = String(fileType || title?.split('.').pop() || '').toLowerCase();
   const isImage = normalizedType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext);
   const isText = normalizedType.startsWith('text/');
-  const isPdf = normalizedType.includes('pdf') || (!isText && !isImage && ext === 'pdf');
+  const isPptx = ext === 'pptx' || normalizedType.includes('presentationml');
+  const isDocx = ext === 'docx' || normalizedType.includes('wordprocessingml');
+  const isPdf = normalizedType.includes('pdf') || (!isText && !isImage && !isPptx && !isDocx && ext === 'pdf');
+
+  const [officeState, setOfficeState] = useState({
+    url: '',
+    slides: [],
+    docxText: '',
+    error: '',
+  });
+
+  useEffect(() => {
+    if (!isOpen || !blobUrl || (!isPptx && !isDocx)) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let createdUrls = [];
+
+    const loadOfficePreview = async () => {
+      try {
+        const res = await fetch(blobUrl);
+        const arrayBuffer = await res.arrayBuffer();
+        if (cancelled) return;
+
+        if (isPptx) {
+          const parsed = await parsePptxArrayBuffer(arrayBuffer);
+          if (cancelled) {
+            parsed.objectUrls.forEach((u) => URL.revokeObjectURL(u));
+            return;
+          }
+          createdUrls = parsed.objectUrls;
+          setOfficeState({
+            url: blobUrl,
+            slides: parsed.slides,
+            docxText: '',
+            error: '',
+          });
+        } else if (isDocx) {
+          const docxText = await parseDocxArrayBuffer(arrayBuffer);
+          if (cancelled) return;
+          setOfficeState({
+            url: blobUrl,
+            slides: [],
+            docxText,
+            error: '',
+          });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setOfficeState({
+          url: blobUrl,
+          slides: [],
+          docxText: '',
+          error: err?.message || 'Unable to parse document preview.',
+        });
+      }
+    };
+
+    loadOfficePreview();
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [isOpen, blobUrl, isPptx, isDocx]);
 
   const cleanTitle = useMemo(() => {
     return String(title || 'Study Material').replace(/\.[^/.]+$/, '').trim() || 'Study Material';
   }, [title]);
 
+  const isOfficeLoading = (isPptx || isDocx) && Boolean(blobUrl) && officeState.url !== blobUrl;
+  const activeSlides = isPptx && officeState.url === blobUrl ? officeState.slides : [];
+  const activeDocxText = isDocx && officeState.url === blobUrl ? officeState.docxText : '';
+  const activeOfficeError = (isPptx || isDocx) && officeState.url === blobUrl ? officeState.error : '';
+
+  const effectiveText = isText
+    ? textContent
+    : isDocx
+      ? activeDocxText || extractedText || ''
+      : !isImage && !isPdf && !isPptx && extractedText
+        ? extractedText
+        : '';
+
+  const showStructuredText = isText || (isDocx && Boolean(effectiveText)) || (!isImage && !isPdf && !isPptx && Boolean(effectiveText));
+
   const blocks = useMemo(() => {
-    return isText ? parseStructuredBlocks(textContent) : [];
-  }, [isText, textContent]);
+    return showStructuredText ? parseStructuredBlocks(effectiveText) : [];
+  }, [showStructuredText, effectiveText]);
 
   if (!isOpen) return null;
 
   const badgeCourse = String(courseCode || 'STUDY').trim().toUpperCase();
-  const headerKicker = `${badgeCourse && badgeCourse !== 'FILE' ? badgeCourse : 'STUDY'} • STUDY NOTES`;
+  const headerKicker = `${badgeCourse && badgeCourse !== 'FILE' ? badgeCourse : 'STUDY'} • ${isPptx ? 'PRESENTATION SLIDES' : 'STUDY NOTES'}`;
 
   return (
     <div
@@ -193,7 +275,7 @@ export default function MaterialPreviewModal({
             overflow: 'auto',
           }}
         >
-          {loading ? (
+          {loading || isOfficeLoading ? (
             <p style={{ margin: 'auto', color: '#475569', fontWeight: 600 }}>
               Loading material preview...
             </p>
@@ -240,7 +322,246 @@ export default function MaterialPreviewModal({
                 style={{ maxWidth: '100%', maxHeight: '64vh', objectFit: 'contain', borderRadius: '8px' }}
               />
             </div>
-          ) : isText ? (
+          ) : isPptx && activeSlides.length > 0 && !activeOfficeError ? (
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '820px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '18px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '12px 18px',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '14px',
+                }}
+              >
+                <span
+                  style={{
+                    color: '#4f46e5',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.08em',
+                  }}
+                >
+                  {headerKicker}
+                </span>
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(79, 70, 229, 0.1)',
+                    color: '#4f46e5',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  {activeSlides.length} {activeSlides.length === 1 ? 'slide' : 'slides'}
+                </span>
+              </div>
+
+              {activeSlides.map((slide) => (
+                <div
+                  key={slide.slideNumber}
+                  style={{
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '16px',
+                    padding: '24px 28px',
+                    boxShadow: '0 4px 20px rgba(15, 23, 42, 0.04)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                    <span
+                      style={{
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: '#f1f5f9',
+                        color: '#475569',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      Slide {slide.slideNumber} / {activeSlides.length}
+                    </span>
+                  </div>
+
+                  {slide.title && (
+                    <h3
+                      style={{
+                        margin: 0,
+                        fontSize: '1.2rem',
+                        fontWeight: 800,
+                        color: '#0f172a',
+                        letterSpacing: '-0.015em',
+                      }}
+                    >
+                      {slide.title}
+                    </h3>
+                  )}
+
+                  {slide.items.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {slide.items.map((entry, entryIdx) => {
+                        if (entry.kind === 'subtitle') {
+                          return (
+                            <p
+                              key={entryIdx}
+                              style={{
+                                margin: 0,
+                                fontSize: '0.96rem',
+                                fontWeight: 600,
+                                color: '#475569',
+                              }}
+                            >
+                              {entry.text}
+                            </p>
+                          );
+                        }
+                        if (entry.kind === 'bullet') {
+                          return (
+                            <div
+                              key={entryIdx}
+                              style={{
+                                position: 'relative',
+                                paddingLeft: '16px',
+                                fontSize: '0.92rem',
+                                lineHeight: 1.6,
+                                color: '#334155',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  top: '9px',
+                                  width: '6px',
+                                  height: '6px',
+                                  borderRadius: '50%',
+                                  backgroundColor: '#6366f1',
+                                }}
+                              />
+                              {entry.text}
+                            </div>
+                          );
+                        }
+                        return (
+                          <p
+                            key={entryIdx}
+                            style={{
+                              margin: 0,
+                              fontSize: '0.92rem',
+                              lineHeight: 1.65,
+                              color: '#334155',
+                            }}
+                          >
+                            {entry.text}
+                          </p>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {slide.tables.map((rows, tblIdx) => (
+                    <div key={tblIdx} style={{ overflowX: 'auto', marginTop: '4px' }}>
+                      <table
+                        style={{
+                          width: '100%',
+                          borderCollapse: 'collapse',
+                          fontSize: '0.84rem',
+                        }}
+                      >
+                        <tbody>
+                          {rows.map((row, rIdx) => (
+                            <tr
+                              key={rIdx}
+                              style={{
+                                backgroundColor: rIdx === 0 ? '#f8fafc' : '#ffffff',
+                              }}
+                            >
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  style={{
+                                    border: '1px solid #e2e8f0',
+                                    padding: '8px 10px',
+                                    fontWeight: rIdx === 0 ? 700 : 400,
+                                    color: rIdx === 0 ? '#0f172a' : '#334155',
+                                  }}
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+
+                  {slide.images.length > 0 && (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                        gap: '12px',
+                        marginTop: '4px',
+                      }}
+                    >
+                      {slide.images.map((img, imgIdx) => (
+                        <div
+                          key={imgIdx}
+                          style={{
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '10px',
+                            padding: '8px',
+                            backgroundColor: '#f8fafc',
+                            display: 'flex',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <img
+                            src={img.url}
+                            alt={img.name}
+                            style={{ maxWidth: '100%', maxHeight: '280px', objectFit: 'contain', borderRadius: '6px' }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {slide.notes && (
+                    <div
+                      style={{
+                        marginTop: '4px',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '0.8rem',
+                        color: '#475569',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <strong style={{ color: '#334155' }}>Speaker notes: </strong>
+                      {slide.notes}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : showStructuredText ? (
             <div
               style={{
                 width: '100%',
