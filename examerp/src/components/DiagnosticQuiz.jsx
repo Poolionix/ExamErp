@@ -4,6 +4,7 @@ import {
   generateQuizFromFile,
   generateQuizFromMaterial,
   getStudentQuizHistory,
+  getStudySchedules,
   getTopics,
   updateTopicCompletion,
 } from '../services/api';
@@ -162,6 +163,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const [secondsLeft, setSecondsLeft] = useState(null);
   const [timedOut, setTimedOut] = useState(false);
   const [linkedTopic, setLinkedTopic] = useState(null);
+  const [isScheduledInCalendar, setIsScheduledInCalendar] = useState(false);
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [markingTopicComplete, setMarkingTopicComplete] = useState(false);
   const [topicMarkedNotice, setTopicMarkedNotice] = useState('');
@@ -326,6 +328,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   const handleSelectTopic = (exam) => {
     setSelectedTopic(exam);
     setLinkedTopic(null);
+    setIsScheduledInCalendar(false);
     resetSessionStates();
     setViewState('config');
   };
@@ -416,10 +419,14 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
   useEffect(() => {
     if (viewState !== 'summary' || !selectedTopic) return undefined;
     let cancelled = false;
-    getTopics()
-      .then((list) => {
+    Promise.all([
+      getTopics().catch(() => []),
+      getStudySchedules(getStoredUserId()).catch(() => []),
+    ])
+      .then(([list, schedules]) => {
         if (cancelled) return;
         const topics = Array.isArray(list) ? list : [];
+        const schedList = Array.isArray(schedules) ? schedules : [];
         const targetMatId = Number(selectedTopic?.materialId ?? selectedTopic?.id);
         const targetTopicId = Number(selectedTopic?.topicId);
         const cleanTitle = String(selectedTopic?.name || selectedTopic?.fileName || '')
@@ -433,9 +440,23 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
           topics.find((t) => cleanTitle && String(t.topicName || '').trim().toLowerCase() === cleanTitle) ||
           null;
         setLinkedTopic(matched);
+
+        const resolvedTid = Number(matched?.topicId ?? targetTopicId);
+        const hasSchedule = schedList.some((s) => {
+          if (resolvedTid > 0 && Number(s?.topicId) === resolvedTid) return true;
+          if (targetMatId > 0 && Number(s?.materialId) === targetMatId) return true;
+          const src = String(s?.sourcesJson || '');
+          if (resolvedTid > 0 && src.includes(`"topic:${resolvedTid}"`)) return true;
+          if (targetMatId > 0 && src.includes(`"material:${targetMatId}"`)) return true;
+          return false;
+        });
+        setIsScheduledInCalendar(hasSchedule);
       })
       .catch(() => {
-        if (!cancelled) setLinkedTopic(null);
+        if (!cancelled) {
+          setLinkedTopic(null);
+          setIsScheduledInCalendar(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -890,7 +911,7 @@ export default function DiagnosticQuizView({ exams, onCompleteQuiz }) {
               {quizError}
             </div>
           )}
-          {!promptDismissed && !linkedTopic?.completed && !topicMarkedNotice && (
+          {isScheduledInCalendar && !promptDismissed && !linkedTopic?.completed && !topicMarkedNotice && (
             <div
               className="quiz-warning-banner"
               style={{
