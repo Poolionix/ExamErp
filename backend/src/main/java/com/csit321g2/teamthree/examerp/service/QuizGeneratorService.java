@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -187,13 +188,8 @@ public class QuizGeneratorService {
                 lastFailureReason = ex.getMessage();
                 log.warn("Gemini attempt {} unavailable ({}); {}", pass + 1, lastFailureReason,
                         pass == 0 ? "retrying after short backoff..." : "exhausted retries.");
-                if (pass == 0) {
-                    try {
-                        Thread.sleep(1200L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+                if (pass == 0 && !pauseBeforeRetry()) {
+                    break;
                 }
             }
         }
@@ -207,6 +203,16 @@ public class QuizGeneratorService {
                 true,
                 SOURCE_LOCAL_FALLBACK,
                 fallbackReason);
+    }
+
+    private boolean pauseBeforeRetry() {
+        try {
+            TimeUnit.MILLISECONDS.sleep(1200L);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private String normalizeDifficulty(String difficulty) {
